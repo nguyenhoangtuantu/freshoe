@@ -17,10 +17,11 @@ model User {
   id        String   @id @default(uuid())
   name      String
   email     String   @unique
-  password  String // bcrypt hash
+  password  String? // bcrypt hash — NULL cho tai khoan khach (guest checkout, khong dat mat khau)
   phone     String?
   role      String   @default("user") // "user" | "admin"
   address   String? // JSON string
+  isGuest   Boolean  @default(false) // [GUEST CHECKOUT] true = tao tu don hang khach, chua tung dang ky
   createdAt DateTime @default(now())
 
   cart         Cart?

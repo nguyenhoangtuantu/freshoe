@@ -85,13 +85,15 @@ Backend có sẵn bộ test tích hợp chạy thật qua HTTP với Postgres th
 
 Response giỏ hàng kèm `subtotal`, `shippingFee`, `itemCount`, `hasUnavailableItems`, và mỗi dòng có `stock` + `available` để hiện cảnh báo.
 
-### Orders — `/api/orders` (đều cần đăng nhập)
-| Method | Path | Ghi chú |
-|--------|------|---------|
-| POST | `/` | `{shippingAddress, paymentMethod?, couponCode?, note?}` |
-| GET | `/` | Đơn của chính mình, mới nhất trước |
-| GET | `/:id` | Chỉ xem được đơn của mình |
-| PUT | `/:id/cancel` | Chỉ huỷ được khi `status = pending`; hoàn lại tồn kho |
+### Orders — `/api/orders`
+| Method | Path | Auth | Ghi chú |
+|--------|------|------|---------|
+| POST | `/guest` | – | **[Guest checkout]** `{items: [{productId,size,quantity}], contact: {name,email,phone}, shippingAddress, paymentMethod?, couponCode?, note?}` |
+| GET | `/lookup` | – | **[Guest checkout]** `?orderNumber=...&email=...` — tra cứu 1 đơn không cần đăng nhập |
+| POST | `/` | ✔ | `{shippingAddress, paymentMethod?, couponCode?, note?}` |
+| GET | `/` | ✔ | Đơn của chính mình, mới nhất trước |
+| GET | `/:id` | ✔ | Chỉ xem được đơn của mình |
+| PUT | `/:id/cancel` | ✔ | Chỉ huỷ được khi `status = pending`; hoàn lại tồn kho |
 
 ### Reviews — `/api/reviews`
 | GET | `/:productId` | Kèm `averageRating`, `totalReviews`, `ratingBreakdown` |
@@ -157,6 +159,22 @@ Với `Serializable`, khi nhiều đơn cùng tranh một dòng tồn kho, Postg
 
 **Soft delete**: `DELETE /api/admin/products/:id` chỉ set `isActive = false` và dọn sản phẩm đó khỏi giỏ hàng của mọi người.
 
+## Guest checkout
+
+Khách có thể đặt hàng qua `POST /api/orders/guest` mà **không cần đăng ký/đăng nhập** — không cookie, không token. Đây là câu trả lời cho câu hỏi "user không đăng nhập thì hệ thống lưu lịch sử mua ở đâu": hệ thống vẫn tạo một bản ghi `User` cho khách (`password: null, isGuest: true`), chỉ là không bắt gõ mật khẩu trước. Đơn hàng vẫn gắn `userId` bình thường như luồng có tài khoản — không phải cách nào khác.
+
+**Luồng hoạt động:**
+
+1. Khách gửi `{items, contact: {name,email,phone}, shippingAddress, ...}` trực tiếp — không đọc giỏ hàng từ DB (khách không có `Cart`, giỏ nằm ở localStorage phía FE).
+2. Hệ thống tìm `User` theo email: đã có sẵn dạng khách → dùng lại (đơn mới **gộp chung** vào cùng lịch sử với các lần mua khách trước bằng email đó); chưa có → tạo mới; **đã là tài khoản thật (có mật khẩu)** → từ chối bằng `409 EMAIL_HAS_ACCOUNT`, không cho "mượn" đơn vào tài khoản người khác.
+3. Từ bước trừ kho trở đi, guest checkout chạy **chung một hàm transaction** đã test kỹ với luồng đăng nhập (`createOrderTransaction` trong [`orderController.js`](controllers/orderController.js)) — cùng cơ chế atomic, cùng retry khi deadlock, không viết lại logic rủi ro cao này lần thứ hai.
+4. Khách xem lại **một đơn cụ thể** mà không đăng nhập: `GET /api/orders/lookup?orderNumber=...&email=...`. Cố tình chỉ trả 1 đơn (không phải toàn bộ lịch sử) — giống cách Amazon/FedEx cho "track đơn không cần đăng nhập" — tránh việc chỉ cần biết 1 email là xem được mọi đơn hàng của người ta.
+5. Khách sau này **đăng ký thật** bằng đúng email đã mua → `POST /api/auth/register` nhận diện email đó đang là tài khoản khách (`isGuest: true, password: null`) và **nâng cấp tại chỗ** (giữ nguyên `id`, đặt mật khẩu, `isGuest: false`) thay vì báo `EMAIL_TAKEN`. Vì `Order.userId` đã trỏ sẵn vào `id` đó từ trước, `GET /api/orders` sau khi đăng nhập tự động hiện ra toàn bộ đơn hàng khách cũ — không cần gán lại gì.
+
+**Giới hạn bảo mật có chủ đích:** dự án không có xác thực email (không gửi OTP/magic link), nên bước 5 chấp nhận đánh đổi — ai gõ đúng email của một khách đã từng mua đều "nâng cấp" được và thấy lịch sử mua của người đó. Đây là đánh đổi phổ biến ở các hệ thống guest-checkout không có email verification (mức độ giống hệt bước 4: email đóng vai trò "chìa khoá nhẹ", không thay thế đăng nhập thật). Triển khai thật nên thêm bước xác thực email trước khi cho nâng cấp theo cách này.
+
+Đã kiểm chứng bằng `tests/guest.test.js` (37 test) và `tests/guest-race.test.js` (2 khách checkout đồng thời cùng 1 email mới → chỉ tạo đúng 1 `User`, không nhân đôi).
+
 **Khác đặc tả (có chủ đích):**
 - Toàn bộ dùng CommonJS (`require`) cho thống nhất — đặc tả trộn `require` ở `server.js` và `import` ở `rateLimiter.js`.
 - Route `POST /cart/merge` nằm trong `cartRoutes.js` chứ không tách file `guestCartRoutes.js`, đúng như phần mount ở mục 5.0 của đặc tả (`cart + merge đều ở đây`).
@@ -164,3 +182,4 @@ Với `Serializable`, khi nhiều đơn cùng tranh một dòng tồn kho, Postg
 - Biến thể size lấy từ `sizes[]` thật của từng sản phẩm (kể cả size trẻ em và size unisex `W8.5/M7`) thay vì cứng 5–14.
 - `compare_at_price` trong file gốc đều là `0.00` nên seed tự tạo giá gốc cho ~1/7 sản phẩm để test được badge giảm giá.
 - Huỷ đơn hoàn tồn kho nhưng **không** hoàn lượt coupon (đặc tả mục 5.5 chỉ yêu cầu hoàn kho). Chỗ cần sửa nếu muốn đổi đã ghi chú sẵn trong `orderController.js`.
+- `User.password` đổi thành nullable + thêm `User.isGuest` — đặc tả gốc bắt buộc đăng nhập mới checkout được (`/checkout` có `requiresAuth`), không có khái niệm khách vãng lai đặt hàng. Đây là thay đổi kiến trúc theo yêu cầu bổ sung sau, xem mục **Guest checkout** ở trên.

@@ -30,24 +30,48 @@ function publicUser(user) {
 }
 
 // POST /api/auth/register
+// [GUEST CHECKOUT] Neu email nay da tung dat hang o dang khach (isGuest=true, password=null),
+// "nang cap" luon ban ghi do thanh tai khoan that thay vi bao EMAIL_TAKEN — toan bo don hang
+// cu (Order.userId da tro san vao User nay) tu dong hien ra trong lich su mua khong can lam gi them.
+//
+// [LUU Y BAO MAT] Du an nay khong co xac thuc email (khong gui OTP/magic link). Vi vay ai go dung
+// email cua mot khach da tung mua deu "nang cap" duoc va thay lich su mua cua nguoi do — giong het
+// gioi han cua route tra cuu don khach (mo ta o orderController). Trien khai that nen them xac thuc
+// email (vd gui link xac nhan) truoc khi cho nang cap tai khoan theo cach nay.
 exports.register = asyncHandler(async (req, res) => {
   const { name, email, password, phone } = req.body;
   const normalizedEmail = email.toLowerCase().trim();
 
   const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-  if (existing) throw ApiError.conflict('Email nay da duoc dang ky', 'EMAIL_TAKEN');
 
+  let user;
   const hashedPassword = await bcrypt.hash(password, 10);
 
-  const user = await prisma.user.create({
-    data: {
-      name: name.trim(),
-      email: normalizedEmail,
-      password: hashedPassword,
-      phone: phone?.trim() || null,
-      role: 'user', // KHONG bao gio lay role tu body — chan leo thang admin
-    },
-  });
+  if (existing && existing.isGuest && existing.password === null) {
+    // Nang cap tai khoan khach -> tai khoan that. Giu nguyen id (va moi Order/Review gan voi id do).
+    user = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        name: name.trim(),
+        password: hashedPassword,
+        phone: phone?.trim() || existing.phone,
+        isGuest: false,
+      },
+    });
+  } else if (existing) {
+    // Email da la tai khoan that (co mat khau) -> khong cho dang ky de.
+    throw ApiError.conflict('Email nay da duoc dang ky', 'EMAIL_TAKEN');
+  } else {
+    user = await prisma.user.create({
+      data: {
+        name: name.trim(),
+        email: normalizedEmail,
+        password: hashedPassword,
+        phone: phone?.trim() || null,
+        role: 'user', // KHONG bao gio lay role tu body — chan leo thang admin
+      },
+    });
+  }
 
   const token = signToken({ userId: user.id, role: user.role });
   setAuthCookies(res, token);
@@ -60,8 +84,11 @@ exports.login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
   const user = await prisma.user.findUnique({ where: { email: email.toLowerCase().trim() } });
 
-  // Bao loi chung chung cho ca 2 truong hop -> khong lo email nao da ton tai
-  if (!user) throw ApiError.unauthorized('Email hoac mat khau khong dung', 'BAD_CREDENTIALS');
+  // Bao loi chung chung cho ca 3 truong hop (khong ton tai / la tai khoan khach chua co
+  // mat khau / sai mat khau) -> khong lo email nao da ton tai hay da tung mua hang chua
+  if (!user || !user.password) {
+    throw ApiError.unauthorized('Email hoac mat khau khong dung', 'BAD_CREDENTIALS');
+  }
 
   const match = await bcrypt.compare(password, user.password);
   if (!match) throw ApiError.unauthorized('Email hoac mat khau khong dung', 'BAD_CREDENTIALS');

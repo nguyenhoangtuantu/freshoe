@@ -80,24 +80,67 @@ function isRetryable(err, attempt) {
   return hasRetryablePgCode(err);
 }
 
+// [GUEST CHECKOUT] Doc thong tin can thiet cho 1 danh sach {productId, size, quantity} BEN TRONG tx,
+// tra ve dung shape ma buoc tinh tien/tao don ben duoi can (giong het item.product cua cart.items).
+async function loadGuestItems(tx, guestItems) {
+  const items = [];
+  for (const gi of guestItems) {
+    const product = await tx.product.findUnique({
+      where: { id: gi.productId },
+      select: {
+        id: true,
+        title: true,
+        price: true,
+        isActive: true,
+        images: { orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+        variants: { select: { id: true, size: true, stock: true } },
+      },
+    });
+    if (!product) throw ApiError.notFound('San pham khong ton tai', 'PRODUCT_NOT_FOUND');
+    items.push({ productId: gi.productId, size: gi.size, quantity: gi.quantity, product });
+  }
+  return items;
+}
+
 // Toan bo viec tao don nam gon trong 1 transaction.
 // Doc lai gio hang + coupon BEN TRONG tx (khong dung du lieu doc truoc do) de tranh dung so lieu cu.
-async function createOrderTransaction({ userId, orderNumber, shippingAddress, paymentMethod, couponCode, note }) {
+//
+// [GUEST CHECKOUT] Neu co `guestItems` (mang {productId,size,quantity} tu request cua khach vang lai),
+// dung no thay vi doc gio hang tu DB — khach khong co Cart rieng, gio hang cua ho nam o localStorage
+// phia FE va duoc gui thang len trong body. Tu doan tru kho tro di, logic GIONG HET nhau cho ca 2 duong.
+async function createOrderTransaction({
+  userId,
+  orderNumber,
+  shippingAddress,
+  paymentMethod,
+  couponCode,
+  note,
+  guestItems,
+}) {
   return prisma.$transaction(
     async (tx) => {
-      const cart = await tx.cart.findUnique({
-        where: { userId },
-        include: CART_FOR_ORDER_INCLUDE,
-      });
+      let items;
+      let cartIdToClear = null;
 
-      if (!cart || cart.items.length === 0) {
-        throw ApiError.badRequest('Gio hang dang trong', 'EMPTY_CART');
+      if (guestItems) {
+        items = await loadGuestItems(tx, guestItems);
+        if (items.length === 0) throw ApiError.badRequest('Gio hang dang trong', 'EMPTY_CART');
+      } else {
+        const cart = await tx.cart.findUnique({
+          where: { userId },
+          include: CART_FOR_ORDER_INCLUDE,
+        });
+        if (!cart || cart.items.length === 0) {
+          throw ApiError.badRequest('Gio hang dang trong', 'EMPTY_CART');
+        }
+        items = cart.items;
+        cartIdToClear = cart.id;
       }
 
       // ---------- 1. Tru ton kho ATOMIC ----------
       let subtotal = D(0);
 
-      for (const item of cart.items) {
+      for (const item of items) {
         const product = item.product;
 
         if (!product.isActive) {
@@ -207,7 +250,7 @@ async function createOrderTransaction({ userId, orderNumber, shippingAddress, pa
           shippingAddress: JSON.stringify(shippingAddress),
           note: note || null,
           items: {
-            create: cart.items.map((item) => ({
+            create: items.map((item) => ({
               productId: item.productId,
               productTitle: item.product.title, // snapshot ten
               productImage: item.product.images[0] ? item.product.images[0].url : '', // snapshot anh
@@ -220,8 +263,10 @@ async function createOrderTransaction({ userId, orderNumber, shippingAddress, pa
         include: ORDER_INCLUDE,
       });
 
-      // ---------- 5. Don gio hang ----------
-      await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+      // ---------- 5. Don gio hang (chi ap dung cho nguoi dang nhap — khach khong co Cart trong DB) ----------
+      if (cartIdToClear) {
+        await tx.cartItem.deleteMany({ where: { cartId: cartIdToClear } });
+      }
 
       return order;
     },
@@ -240,26 +285,24 @@ function isConflictError(err) {
   return hasRetryablePgCode(err); // bat ca truong hop Prisma boc thanh UnknownRequestError
 }
 
-// Sau khi het luot retry: doc lai gio hang xem co mon nao that su het hang khong.
-// Neu co -> tra OUT_OF_STOCK (dung ly do). Neu khong -> giu nguyen loi tranh chap.
-async function explainConflict(userId, originalError) {
+// Sau khi het luot retry: doc lai danh sach {productId,size,quantity} xem co mon nao that su
+// het hang khong. Neu co -> tra OUT_OF_STOCK (dung ly do). Neu khong -> giu nguyen loi tranh chap.
+// Dung chung cho ca nguoi dang nhap (items lay tu cart) va khach (items co san tu request).
+async function explainStockConflict(items, originalError) {
   try {
-    const cart = await prisma.cart.findUnique({
-      where: { userId },
-      include: CART_FOR_ORDER_INCLUDE,
-    });
-    if (!cart || cart.items.length === 0) return originalError;
+    for (const item of items) {
+      const product = await prisma.product.findUnique({
+        where: { id: item.productId },
+        select: { title: true, isActive: true, variants: { where: { size: item.size }, select: { stock: true } } },
+      });
+      if (!product) continue; // khong ro nguyen nhan -> giu loi goc, khong doan bua
 
-    for (const item of cart.items) {
-      if (!item.product.isActive) {
-        return ApiError.badRequest(item.product.title + ' da ngung ban', 'PRODUCT_INACTIVE');
+      if (!product.isActive) {
+        return ApiError.badRequest(product.title + ' da ngung ban', 'PRODUCT_INACTIVE');
       }
-      const variant = item.product.variants.find((v) => v.size === item.size);
+      const variant = product.variants[0];
       if (!variant || variant.stock < item.quantity) {
-        return ApiError.badRequest(
-          item.product.title + ' size ' + item.size + ' khong du hang',
-          'OUT_OF_STOCK'
-        );
+        return ApiError.badRequest(product.title + ' size ' + item.size + ' khong du hang', 'OUT_OF_STOCK');
       }
     }
   } catch (e) {
@@ -267,6 +310,142 @@ async function explainConflict(userId, originalError) {
   }
   return originalError;
 }
+
+// Nguoi dang nhap: doc items tu Cart trong DB roi chan doan
+async function explainConflict(userId, originalError) {
+  const cart = await prisma.cart.findUnique({
+    where: { userId },
+    select: { items: { select: { productId: true, size: true, quantity: true } } },
+  });
+  if (!cart || cart.items.length === 0) return originalError;
+  return explainStockConflict(cart.items, originalError);
+}
+
+// [GUEST CHECKOUT] Gop cac dong trung productId+size tu mang tho cua client (giong het
+// logic dedupe trong cartController.mergeCart) va loc bo dong khong hop le.
+function normalizeGuestItems(rawItems) {
+  const merged = new Map();
+  for (const raw of Array.isArray(rawItems) ? rawItems : []) {
+    const productId = Number(raw.productId);
+    const size = String(raw.size === undefined ? '' : raw.size);
+    const quantity = Number(raw.quantity);
+    if (!Number.isInteger(productId) || !size) continue;
+    if (!Number.isInteger(quantity) || quantity <= 0) continue;
+    const key = productId + '::' + size;
+    merged.set(key, (merged.get(key) || 0) + quantity);
+  }
+  return [...merged.entries()].map(([key, quantity]) => {
+    const sep = key.indexOf('::');
+    return { productId: Number(key.slice(0, sep)), size: key.slice(sep + 2), quantity };
+  });
+}
+
+// [GUEST CHECKOUT] Tim User khach theo email, tao moi neu chua co.
+// - Email da la tai khoan THAT (co mat khau) -> tu choi, bat ho dang nhap thay vi
+//   am tham gan don vao tai khoan cua nguoi khac.
+// - Email da tung la khach (isGuest=true) -> dung lai chinh User do, don moi se
+//   tu gop vao chung lich su voi cac don khach truoc day cua email nay.
+// - Email chua tung xuat hien -> tao User moi voi password=null, isGuest=true.
+async function findOrCreateGuestUser({ name, email, phone }) {
+  const normalizedEmail = String(email).toLowerCase().trim();
+  const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+  if (existing) {
+    if (!existing.isGuest) {
+      throw ApiError.conflict(
+        'Email nay da co tai khoan. Vui long dang nhap de dat hang.',
+        'EMAIL_HAS_ACCOUNT'
+      );
+    }
+    return existing;
+  }
+
+  try {
+    return await prisma.user.create({
+      data: {
+        name: String(name).trim(),
+        email: normalizedEmail,
+        phone: phone ? String(phone).trim() : null,
+        password: null,
+        role: 'user',
+        isGuest: true,
+      },
+    });
+  } catch (e) {
+    // 2 tab cung checkout guest voi cung email cung luc -> 1 cai thua unique constraint.
+    // Doc lai ban vua duoc tao boi request kia, khong can bao loi cho khach.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const raced = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (raced) return raced;
+    }
+    throw e;
+  }
+}
+
+// POST /api/orders/guest — [GUEST CHECKOUT] dat hang khong can dang nhap/dang ky.
+// Gio hang gui thang trong body (khach khong co Cart trong DB, gio hang nam o localStorage phia FE).
+exports.createGuestOrder = asyncHandler(async (req, res) => {
+  const { contact, shippingAddress, note } = req.body;
+  const paymentMethod = req.body.paymentMethod || 'cod';
+  const couponCode = req.body.couponCode ? String(req.body.couponCode).trim().toUpperCase() : null;
+
+  const guestItems = normalizeGuestItems(req.body.items);
+  if (guestItems.length === 0) {
+    throw ApiError.badRequest('Gio hang dang trong hoac khong hop le', 'EMPTY_CART');
+  }
+
+  const guestUser = await findOrCreateGuestUser(contact);
+  const userId = guestUser.id;
+
+  let order = null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      order = await createOrderTransaction({
+        userId,
+        orderNumber: generateOrderNumber(),
+        shippingAddress,
+        paymentMethod,
+        couponCode,
+        note,
+        guestItems,
+      });
+      break;
+    } catch (err) {
+      if (isRetryable(err, attempt)) {
+        await sleep(backoffDelay(attempt));
+        continue;
+      }
+      if (isConflictError(err)) throw await explainStockConflict(guestItems, err);
+      throw err;
+    }
+  }
+
+  // Tra them email de FE nhac khach nho email nay de tra cuu don sau nay (GET /api/orders/lookup)
+  res.status(201).json({ order: orderFull(order), guestEmail: guestUser.email });
+});
+
+// GET /api/orders/lookup?orderNumber=...&email=... — [GUEST CHECKOUT] tra cuu 1 don, khong can dang nhap.
+// Dung chung duoc ca cho don cua khach lan don cua nguoi co tai khoan that (chi can biet dung
+// ma don + email). Day la trade-off pho bien cua cac san TMDT lon (Amazon, FedEx...) khi "track
+// don khong can dang nhap" — email dong vai tro nhu 1 "chia khoa" nhe, KHONG thay the dang nhap that.
+exports.lookupOrder = asyncHandler(async (req, res) => {
+  const orderNumber = String(req.query.orderNumber || '').trim();
+  const email = String(req.query.email || '').toLowerCase().trim();
+
+  const order = await prisma.order.findUnique({
+    where: { orderNumber },
+    include: { ...ORDER_INCLUDE, user: { select: { email: true } } },
+  });
+
+  // Khong phan biet "khong ton tai ma don" voi "email sai" -> tranh lo cho do doan ma don that
+  if (!order || order.user.email !== email) {
+    throw ApiError.notFound('Khong tim thay don hang voi ma va email nay', 'ORDER_NOT_FOUND');
+  }
+
+  // Nguoi tra cuu da tu nhap dung email roi -> khong can tra lai user.id/name (thong tin noi bo,
+  // khong phuc vu viec xem don). Bo field user truoc khi serialize de orderFull() bo qua khoi user.
+  res.json({ order: orderFull({ ...order, user: undefined }) });
+});
 
 // POST /api/orders
 exports.createOrder = asyncHandler(async (req, res) => {

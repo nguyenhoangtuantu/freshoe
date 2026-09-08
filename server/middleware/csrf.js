@@ -20,6 +20,11 @@ function verifyCsrf(req, res, next) {
   // Chi bat CSRF check khi SameSite=none (deploy khac domain)
   if (process.env.COOKIE_SAMESITE !== 'none') return next();
 
+  // [GUEST CHECKOUT] CSRF chi co y nghia khi co PHIEN DANG NHAP de bao ve
+  // (attacker loi dung cookie auth co san cua nan nhan). Request khong mang cookie
+  // 'token' (khach vang lai dat hang, tra cuu don...) khong co gi de bao ve -> bo qua.
+  if (!req.cookies?.token) return next();
+
   const headerToken = req.headers['x-csrf-token'];
   const cookieToken = req.cookies?.csrf_token;
 

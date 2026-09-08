@@ -379,6 +379,9 @@ exports.listUsers = asyncHandler(async (req, res) => {
     ];
   }
   if (req.query.role) where.role = String(req.query.role);
+  // [GUEST CHECKOUT] loc rieng khach vang lai (isGuest=true) hoac tai khoan that (isGuest=false)
+  if (req.query.isGuest === 'true') where.isGuest = true;
+  if (req.query.isGuest === 'false') where.isGuest = false;
 
   const [total, users] = await Promise.all([
     prisma.user.count({ where }),
@@ -393,6 +396,7 @@ exports.listUsers = asyncHandler(async (req, res) => {
         email: true,
         phone: true,
         role: true,
+        isGuest: true, // [GUEST CHECKOUT] de admin phan biet khach vang lai vs tai khoan that
         createdAt: true,
         _count: { select: { orders: true } },
         // KHONG bao gio select password
