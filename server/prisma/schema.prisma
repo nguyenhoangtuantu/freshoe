@@ -1,0 +1,212 @@
+// server/prisma/schema.prisma
+// Dac ta v3.2 — 9 bang
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// [FIX 3.4] directUrl cho Supabase pgbouncer
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // pooled (6543) — runtime
+  directUrl = env("DIRECT_URL")   // direct (5432) — migrate / db push
+}
+
+// ==================== USERS ====================
+model User {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  password  String // bcrypt hash
+  phone     String?
+  role      String   @default("user") // "user" | "admin"
+  address   String? // JSON string
+  createdAt DateTime @default(now())
+
+  cart         Cart?
+  orders       Order[]
+  reviews      Review[]
+  couponUsages CouponUsage[] // [FIX 3.2] Lich su dung coupon
+}
+
+// ==================== CATEGORIES ====================
+model Category {
+  id          Int     @id @default(autoincrement())
+  name        String
+  slug        String  @unique
+  description String?
+  imageUrl    String?
+  sortOrder   Int     @default(0)
+
+  products Product[]
+}
+
+// ==================== PRODUCTS ====================
+model Product {
+  id             Int      @id @default(autoincrement())
+  title          String
+  handle         String   @unique
+  description    String? // text thuan, KHONG luu HTML raw
+  price          Decimal  @db.Decimal(10, 2)
+  compareAtPrice Decimal? @db.Decimal(10, 2)
+  categoryId     Int?
+  gender         String // "mens" | "womens" | "unisex"
+  material       String?
+  color          String?
+  hue            String?
+  silhouette     String?
+  rating         Decimal  @default(0) @db.Decimal(2, 1)
+  reviewCount    Int      @default(0)
+  featured       Boolean  @default(false)
+  isActive       Boolean  @default(true) // [FIX 3.3] soft delete
+  createdAt      DateTime @default(now())
+
+  category   Category?        @relation(fields: [categoryId], references: [id])
+  variants   ProductVariant[]
+  images     ProductImage[]
+  reviews    Review[]
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([gender, material, hue]) // [v3.0 DB-1]
+  @@index([categoryId])
+  @@index([isActive])
+  @@index([featured])
+}
+
+model ProductVariant {
+  id        Int     @id @default(autoincrement())
+  productId Int
+  size      String
+  stock     Int     @default(0)
+  sku       String?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, size])
+}
+
+model ProductImage {
+  id        Int    @id @default(autoincrement())
+  productId Int
+  url       String
+  position  Int    @default(1)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+}
+
+// ==================== CART ====================
+model Cart {
+  id        Int      @id @default(autoincrement())
+  userId    String   @unique
+  updatedAt DateTime @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+}
+
+model CartItem {
+  id        Int    @id @default(autoincrement())
+  cartId    Int
+  productId Int
+  size      String
+  quantity  Int    @default(1)
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  // [FIX 3.3] SP bi xoa -> tu xoa khoi gio hang
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId, size])
+}
+
+// ==================== ORDERS ====================
+model Order {
+  id              Int      @id @default(autoincrement())
+  userId          String
+  orderNumber     String   @unique
+  status          String   @default("pending")
+  subtotal        Decimal  @db.Decimal(10, 2)
+  shippingFee     Decimal  @default(0) @db.Decimal(10, 2)
+  discount        Decimal  @default(0) @db.Decimal(10, 2)
+  total           Decimal  @db.Decimal(10, 2)
+  couponCode      String?
+  paymentMethod   String   @default("cod")
+  shippingAddress String
+  note            String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user  User        @relation(fields: [userId], references: [id])
+  items OrderItem[]
+
+  @@index([userId, createdAt]) // [v3.0 DB-1]
+  @@index([status])
+}
+
+model OrderItem {
+  id           Int     @id @default(autoincrement())
+  orderId      Int
+  productId    Int? // [FIX 3.3] nullable — SP co the bi xoa
+  productTitle String // snapshot
+  productImage String // snapshot
+  size         String
+  quantity     Int
+  price        Decimal @db.Decimal(10, 2) // snapshot gia luc dat
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  // [FIX 3.3] SP bi xoa -> FK set null, don hang van giu nguyen nho snapshot
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+// ==================== REVIEWS ====================
+model Review {
+  id        Int      @id @default(autoincrement())
+  userId    String
+  productId Int
+  rating    Int // 1-5
+  comment   String?
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id])
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([productId, createdAt])
+}
+
+// ==================== COUPONS ====================
+model Coupon {
+  id             Int      @id @default(autoincrement())
+  code           String   @unique
+  type           String // "percent" | "fixed"
+  value          Decimal  @db.Decimal(10, 2)
+  minOrderAmount Decimal  @default(0) @db.Decimal(10, 2)
+  maxDiscount    Decimal? @db.Decimal(10, 2)
+  usageLimit     Int      @default(100)
+  usedCount      Int      @default(0)
+  usagePerUser   Int      @default(1)
+  startDate      DateTime
+  endDate        DateTime
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  usages CouponUsage[]
+}
+
+// [v3.0 DB-2] 1 record per (couponId, userId), usedCount tang dan moi lan dung
+model CouponUsage {
+  id        Int      @id @default(autoincrement())
+  couponId  Int
+  userId    String
+  usedCount Int      @default(1)
+  updatedAt DateTime @updatedAt
+
+  coupon Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, userId])
+}

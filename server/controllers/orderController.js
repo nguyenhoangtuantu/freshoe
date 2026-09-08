@@ -1,0 +1,412 @@
+// server/controllers/orderController.js
+// [FIX 3.5 / v3.0 TX-1 / v3.1 FIX A+F] Tao don hang atomic:
+//   - Tru ton kho bang updateMany WHERE stock >= quantity (chan race condition)
+//   - Tru luot coupon tong + per-user atomic
+//   - isolationLevel Serializable + retry khi conflict
+const { Prisma } = require('@prisma/client');
+const prisma = require('../config/db');
+const asyncHandler = require('../utils/asyncHandler');
+const ApiError = require('../utils/ApiError');
+const { D, round2, shippingFeeFor } = require('../utils/money');
+const { checkCouponRules } = require('../utils/coupon');
+const { orderSummary, orderFull } = require('../utils/serializers');
+const { hasRetryablePgCode } = require('../utils/pgErrors');
+
+// Voi isolationLevel Serializable, nhieu don cung tranh 1 dong ton kho se bi Postgres
+// abort bot (loi 40001 -> Prisma P2034). Do la co che binh thuong, khong phai loi du lieu.
+// Retry du nhieu de nguoi thua cuoc nhan dung thong bao "het hang", chu khong phai "he thong ban".
+const MAX_TX_RETRIES = 6;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Backoff luy thua + jitter: tranh ca dam cung retry lai dung mot thoi diem roi lai dam nhau
+function backoffDelay(attempt) {
+  const base = Math.min(30 * Math.pow(2, attempt - 1), 400);
+  return base + Math.floor(Math.random() * base);
+}
+
+// [v3.1 FIX F] ORD-YYYYMMDD-XXXXXX
+function generateOrderNumber() {
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const rand = Math.floor(Math.random() * 900000 + 100000); // 6 chu so
+  return 'ORD-' + date + '-' + rand;
+}
+
+const ORDER_INCLUDE = {
+  items: {
+    orderBy: { id: 'asc' },
+    include: { product: { select: { handle: true } } },
+  },
+};
+
+const CART_FOR_ORDER_INCLUDE = {
+  items: {
+    orderBy: { id: 'asc' },
+    include: {
+      product: {
+        select: {
+          id: true,
+          title: true,
+          price: true,
+          isActive: true,
+          images: { orderBy: { position: 'asc' }, take: 1, select: { url: true } },
+          variants: { select: { id: true, size: true, stock: true } },
+        },
+      },
+    },
+  },
+};
+
+// [FIX] Prisma 5.22 CHI bap P2034 cho mot so pattern write-conflict cu the.
+// Deadlock (40P01) tu Postgres bi Prisma boc thanh PrismaClientUnknownRequestError
+// (khong phai KnownRequestError) — kiem chung qua log that tren Supabase, xem tests/README.md.
+// Neu chi check instanceof KnownRequestError + code P2034 thi deadlock se KHONG duoc retry,
+// loi tho lo ra ngoai thanh 500 thay vi OUT_OF_STOCK/thong bao dung.
+function isRetryable(err, attempt) {
+  if (attempt >= MAX_TX_RETRIES) return false;
+
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2034') return true;
+    // P2002 tren orderNumber -> trung ma don, sinh ma moi roi thu lai
+    if (err.code === 'P2002') {
+      const target = err.meta && err.meta.target;
+      const asText = Array.isArray(target) ? target.join(',') : String(target || '');
+      return asText.includes('orderNumber');
+    }
+    return false;
+  }
+
+  // PrismaClientUnknownRequestError (hoac bat ky loi nao khac) boc mot Postgres error
+  // co SQLSTATE retryable -> van retry duoc, du Prisma khong gan code rieng.
+  return hasRetryablePgCode(err);
+}
+
+// Toan bo viec tao don nam gon trong 1 transaction.
+// Doc lai gio hang + coupon BEN TRONG tx (khong dung du lieu doc truoc do) de tranh dung so lieu cu.
+async function createOrderTransaction({ userId, orderNumber, shippingAddress, paymentMethod, couponCode, note }) {
+  return prisma.$transaction(
+    async (tx) => {
+      const cart = await tx.cart.findUnique({
+        where: { userId },
+        include: CART_FOR_ORDER_INCLUDE,
+      });
+
+      if (!cart || cart.items.length === 0) {
+        throw ApiError.badRequest('Gio hang dang trong', 'EMPTY_CART');
+      }
+
+      // ---------- 1. Tru ton kho ATOMIC ----------
+      let subtotal = D(0);
+
+      for (const item of cart.items) {
+        const product = item.product;
+
+        if (!product.isActive) {
+          throw ApiError.badRequest(product.title + ' da ngung ban', 'PRODUCT_INACTIVE');
+        }
+
+        const variant = product.variants.find((v) => v.size === item.size);
+        if (!variant) {
+          throw ApiError.badRequest(product.title + ' khong con size ' + item.size, 'NO_VARIANT');
+        }
+
+        // Check + tru trong CUNG 1 lenh SQL -> khong co khe ho race condition
+        const result = await tx.productVariant.updateMany({
+          where: { id: variant.id, stock: { gte: item.quantity } },
+          data: { stock: { decrement: item.quantity } },
+        });
+
+        // Khong update duoc dong nao => het hang => rollback toan bo transaction
+        if (result.count === 0) {
+          throw ApiError.badRequest(
+            product.title + ' size ' + item.size + ' khong du hang',
+            'OUT_OF_STOCK'
+          );
+        }
+
+        subtotal = subtotal.add(D(product.price).mul(item.quantity));
+      }
+
+      subtotal = round2(subtotal);
+
+      // ---------- 2. Coupon: validate + tru luot ATOMIC ----------
+      let discount = D(0);
+      let appliedCode = null;
+
+      if (couponCode) {
+        // Doc lai coupon trong tx — khong xai ban da doc o buoc validate truoc do
+        const coupon = await tx.coupon.findUnique({ where: { code: couponCode } });
+
+        const check = checkCouponRules(coupon, subtotal);
+        if (!check.ok) throw ApiError.badRequest(check.message, check.code);
+
+        // 2a. Tru tong luot — atomic: chi tru duoc khi usedCount van con duoi han muc
+        const couponResult = await tx.coupon.updateMany({
+          where: { id: coupon.id, usedCount: { lt: coupon.usageLimit } },
+          data: { usedCount: { increment: 1 } },
+        });
+        if (couponResult.count === 0) {
+          throw ApiError.badRequest('Ma giam gia da het luot su dung', 'COUPON_EXHAUSTED');
+        }
+
+        // 2b. Tru luot per-user — atomic [v3.1 FIX A]
+        if (coupon.usagePerUser < 1) {
+          throw ApiError.badRequest('Ma nay khong con luot cho ban', 'COUPON_PER_USER_LIMIT');
+        }
+
+        const existingUsage = await tx.couponUsage.findUnique({
+          where: { couponId_userId: { couponId: coupon.id, userId } },
+        });
+
+        if (existingUsage) {
+          // Da dung truoc do -> update CO DIEU KIEN, khong doc-roi-ghi
+          const perUserResult = await tx.couponUsage.updateMany({
+            where: {
+              couponId: coupon.id,
+              userId,
+              usedCount: { lt: coupon.usagePerUser },
+            },
+            data: { usedCount: { increment: 1 } },
+          });
+          if (perUserResult.count === 0) {
+            throw ApiError.badRequest('Ban da dung het luot cua ma nay', 'COUPON_PER_USER_LIMIT');
+          }
+        } else {
+          // Lan dau dung -> create; unique constraint chan 2 request dong thoi
+          try {
+            await tx.couponUsage.create({
+              data: { couponId: coupon.id, userId, usedCount: 1 },
+            });
+          } catch (e) {
+            if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+              throw ApiError.badRequest('Ban da dung ma nay roi', 'COUPON_ALREADY_USED');
+            }
+            throw e;
+          }
+        }
+
+        discount = check.discount;
+        appliedCode = coupon.code;
+      }
+
+      // ---------- 3. Tinh tien ----------
+      const shippingFee = shippingFeeFor(subtotal);
+      const total = round2(subtotal.add(shippingFee).sub(discount));
+
+      // ---------- 4. Tao don + snapshot tung dong ----------
+      const order = await tx.order.create({
+        data: {
+          userId,
+          orderNumber,
+          status: 'pending',
+          subtotal,
+          shippingFee,
+          discount,
+          total,
+          couponCode: appliedCode,
+          paymentMethod,
+          shippingAddress: JSON.stringify(shippingAddress),
+          note: note || null,
+          items: {
+            create: cart.items.map((item) => ({
+              productId: item.productId,
+              productTitle: item.product.title, // snapshot ten
+              productImage: item.product.images[0] ? item.product.images[0].url : '', // snapshot anh
+              size: item.size,
+              quantity: item.quantity,
+              price: item.product.price, // snapshot gia luc dat
+            })),
+          },
+        },
+        include: ORDER_INCLUDE,
+      });
+
+      // ---------- 5. Don gio hang ----------
+      await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+
+      return order;
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable, // [v3.0 TX-1]
+      maxWait: 5000,
+      timeout: 15000,
+    }
+  );
+}
+
+// Loi tranh chap transaction (serialization failure 40001 hoac deadlock 40P01)
+// — khong phai loi du lieu, chi la Postgres huy bot transaction do dung do.
+function isConflictError(err) {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034') return true;
+  return hasRetryablePgCode(err); // bat ca truong hop Prisma boc thanh UnknownRequestError
+}
+
+// Sau khi het luot retry: doc lai gio hang xem co mon nao that su het hang khong.
+// Neu co -> tra OUT_OF_STOCK (dung ly do). Neu khong -> giu nguyen loi tranh chap.
+async function explainConflict(userId, originalError) {
+  try {
+    const cart = await prisma.cart.findUnique({
+      where: { userId },
+      include: CART_FOR_ORDER_INCLUDE,
+    });
+    if (!cart || cart.items.length === 0) return originalError;
+
+    for (const item of cart.items) {
+      if (!item.product.isActive) {
+        return ApiError.badRequest(item.product.title + ' da ngung ban', 'PRODUCT_INACTIVE');
+      }
+      const variant = item.product.variants.find((v) => v.size === item.size);
+      if (!variant || variant.stock < item.quantity) {
+        return ApiError.badRequest(
+          item.product.title + ' size ' + item.size + ' khong du hang',
+          'OUT_OF_STOCK'
+        );
+      }
+    }
+  } catch (e) {
+    return originalError; // khong chan doan duoc thi tra loi goc
+  }
+  return originalError;
+}
+
+// POST /api/orders
+exports.createOrder = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const { shippingAddress, note } = req.body;
+  const paymentMethod = req.body.paymentMethod || 'cod';
+  const couponCode = req.body.couponCode ? String(req.body.couponCode).trim().toUpperCase() : null;
+
+  // Pre-check ngoai transaction: bao loi som, khoi mo transaction Serializable vo ich
+  const cart = await prisma.cart.findUnique({
+    where: { userId },
+    select: { id: true, _count: { select: { items: true } } },
+  });
+  if (!cart || cart._count.items === 0) {
+    throw ApiError.badRequest('Gio hang dang trong', 'EMPTY_CART');
+  }
+
+  // [v3.1 FIX F] Retry khi trung orderNumber hoac transaction conflict (P2034)
+  let order = null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      order = await createOrderTransaction({
+        userId,
+        orderNumber: generateOrderNumber(),
+        shippingAddress,
+        paymentMethod,
+        couponCode,
+        note,
+      });
+      break;
+    } catch (err) {
+      if (isRetryable(err, attempt)) {
+        await sleep(backoffDelay(attempt));
+        continue;
+      }
+      // Het luot retry vi tranh chap -> doc lai kho de bao dung ly do cho khach.
+      // Nguoi thua cuoc khi gianh doi cuoi cung phai thay "het hang",
+      // chu khong phai "he thong dang ban".
+      if (isConflictError(err)) throw await explainConflict(userId, err);
+      throw err;
+    }
+  }
+
+  res.status(201).json({ order: orderFull(order) });
+});
+
+// GET /api/orders — don cua chinh minh, moi nhat truoc
+exports.listOrders = asyncHandler(async (req, res) => {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+
+  const where = { userId: req.user.id };
+  if (req.query.status) where.status = String(req.query.status);
+
+  const [total, orders] = await Promise.all([
+    prisma.order.count({ where }),
+    prisma.order.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * limit,
+      take: limit,
+      include: ORDER_INCLUDE,
+    }),
+  ]);
+
+  res.json({
+    orders: orders.map((o) => ({
+      ...orderSummary(o),
+      items: orderFull(o).items, // FE hien thumbnail san pham ngay trong danh sach
+    })),
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) || 1 },
+  });
+});
+
+// GET /api/orders/:id — chi xem duoc don cua chinh minh
+exports.getOrder = asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  const order = await prisma.order.findUnique({ where: { id }, include: ORDER_INCLUDE });
+
+  if (!order || order.userId !== req.user.id) {
+    throw ApiError.notFound('Khong tim thay don hang', 'ORDER_NOT_FOUND');
+  }
+
+  res.json({ order: orderFull(order) });
+});
+
+// Hoan ton kho cho tat ca dong cua 1 don. Dung chung boi user-cancel va admin-cancel.
+// Phai goi BEN TRONG mot transaction (nhan tx).
+async function restoreStock(tx, orderId) {
+  const items = await tx.orderItem.findMany({
+    where: { orderId },
+    select: { productId: true, size: true, quantity: true },
+  });
+
+  for (const item of items) {
+    // productId = null nghia la SP da bi xoa cung (onDelete: SetNull) -> khong con kho de hoan
+    if (item.productId === null) continue;
+
+    await tx.productVariant.updateMany({
+      where: { productId: item.productId, size: item.size },
+      data: { stock: { increment: item.quantity } },
+    });
+  }
+}
+
+// PUT /api/orders/:id/cancel
+exports.cancelOrder = asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+
+  const order = await prisma.$transaction(
+    async (tx) => {
+      const current = await tx.order.findUnique({ where: { id } });
+
+      if (!current || current.userId !== req.user.id) {
+        throw ApiError.notFound('Khong tim thay don hang', 'ORDER_NOT_FOUND');
+      }
+      // Chi huy duoc khi shop chua xac nhan
+      if (current.status !== 'pending') {
+        throw ApiError.badRequest(
+          'Don hang dang o trang thai "' + current.status + '", khong the huy',
+          'ORDER_NOT_CANCELLABLE'
+        );
+      }
+
+      await restoreStock(tx, id);
+
+      // Luu y: luot coupon KHONG duoc hoan lai khi huy don (theo dac ta muc 5.5).
+      // Neu sau nay muon hoan, decrement coupon.usedCount + couponUsage.usedCount ngay tai day.
+      return tx.order.update({
+        where: { id },
+        data: { status: 'cancelled' },
+        include: ORDER_INCLUDE,
+      });
+    },
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 5000, timeout: 15000 }
+  );
+
+  res.json({ order: orderFull(order) });
+});
+
+exports.restoreStock = restoreStock;
+exports.generateOrderNumber = generateOrderNumber;
+exports.ORDER_INCLUDE = ORDER_INCLUDE;

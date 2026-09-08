@@ -1,0 +1,32 @@
+# Postgres cho môi trường dev — chạy: docker compose up -d
+#
+# Chỉ chạy database trong Docker, còn Node chạy thẳng trên máy (npm run dev)
+# để nodemon hot-reload nhanh. Đây là cách setup dev phổ biến nhất.
+#
+# Cổng 5433 (không phải 5432) để không đụng Postgres/container khác đang chạy trên máy.
+
+name: shoestore
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: shoestore-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: shoestore123
+      POSTGRES_DB: shoestore
+    ports:
+      - '5433:5432'
+    volumes:
+      - shoestore-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # Prisma db push sẽ lỗi nếu chạy trước khi Postgres sẵn sàng
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d shoestore']
+      interval: 3s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  shoestore-pgdata:
+    name: shoestore-pgdata
