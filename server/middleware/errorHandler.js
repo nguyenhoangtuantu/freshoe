@@ -75,9 +75,15 @@ function errorHandler(err, req, res, next) {
     message = 'Body khong phai JSON hop le';
   }
 
+  // 4xx tu ApiError la luong da luong truoc (vd 401 NO_TOKEN khi khach chua dang nhap goi
+  // /auth/me) — in ca stack trace chi lam nhieu log va giong nhu server dang hong.
+  const isExpected4xx = statusCode < 500 && err.isOperational;
+
   // Log day du o server; 5xx luon log, 4xx chi log khi dev
-  if (statusCode >= 500 || process.env.NODE_ENV === 'development') {
+  if (statusCode >= 500 || (process.env.NODE_ENV === 'development' && !isExpected4xx)) {
     console.error(`[${req.method} ${req.originalUrl}]`, err);
+  } else if (process.env.NODE_ENV === 'development') {
+    console.warn(`[${req.method} ${req.originalUrl}] ${statusCode} ${code || '-'} — ${message}`);
   }
 
   // Khong lo chi tiet loi he thong ra ngoai o production

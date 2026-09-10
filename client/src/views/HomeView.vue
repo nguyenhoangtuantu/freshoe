@@ -1,0 +1,199 @@
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import api from '@/composables/useApi'
+import ProductCard from '@/components/product/ProductCard.vue'
+import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+
+/**
+ * Homepage laid out on allbirds' three-module rhythm:
+ *   1. full-bleed hero  — m-2.5, rounded, mono eyebrow / 24px h1 / pill CTAs
+ *      pinned to the bottom-right of the frame
+ *   2. category row     — aspect-[0.77] tiles at radius 20px, 10px gutters,
+ *      title rendered as an outline-white pill, CTAs revealed on hover
+ *   3. product carousel — mono uppercase tab rule, round icon nav buttons,
+ *      300px slides with a 10px gutter
+ */
+const featuredProducts = ref([])
+const categories = ref([])
+const loading = ref(true)
+const track = ref(null)
+
+onMounted(async () => {
+  try {
+    const [productsRes, categoriesRes] = await Promise.all([
+      api.get('/products', { params: { featured: true, limit: 12 } }),
+      api.get('/categories'),
+    ])
+    featuredProducts.value = productsRes.data.products || []
+    categories.value = categoriesRes.data.categories || []
+  } catch (err) {
+    console.error('Failed to load homepage data:', err)
+  } finally {
+    loading.value = false
+  }
+})
+
+const heroImage = computed(() => featuredProducts.value[0]?.images?.[0]?.url || '')
+
+const tiles = computed(() =>
+  categories.value.slice(0, 3).map((cat, i) => ({
+    ...cat,
+    image: cat.imageUrl || featuredProducts.value[i + 1]?.images?.[0]?.url || '',
+  })),
+)
+
+function scrollTrack(dir) {
+  const el = track.value
+  if (!el) return
+  el.scrollBy({ left: dir * 310, behavior: 'smooth' })
+}
+</script>
+
+<template>
+  <div>
+    <!-- ===== 1. FULL-BLEED HERO ===== -->
+    <section
+      class="relative m-2.5 flex min-h-[520px] overflow-hidden rounded bg-khaki text-white md:min-h-[640px]"
+      style="height: calc(100svh - 5.5rem)"
+    >
+      <!-- product still, anchored left so the copy block stays clear -->
+      <img
+        v-if="heroImage"
+        :src="heroImage"
+        alt=""
+        aria-hidden="true"
+        class="pointer-events-none absolute top-1/2 left-1/2 w-[130%] max-w-none -translate-x-1/2 -translate-y-[45%] object-contain drop-shadow-[0_40px_60px_rgb(0_0_0/0.45)] md:left-[30%] md:w-[62%]"
+      />
+      <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-black/20 md:bg-gradient-to-l md:from-black/55 md:via-black/10 md:to-transparent"></div>
+
+      <div
+        class="pointer-events-none absolute inset-0 flex size-full flex-col items-start justify-end p-8 pt-20 text-left md:items-end md:p-16 md:text-right"
+      >
+        <p class="relative z-[var(--z-content)] mb-4 font-mono text-xs/5 font-medium tracking-widest uppercase">
+          The New Arrivals Collection
+        </p>
+        <h1 class="relative z-[var(--z-content)] mb-6 text-2xl/8 tracking-wide">
+          Wildly Comfortable. Super Natural.
+        </h1>
+        <div class="pointer-events-auto relative z-[var(--z-content)] grid grid-cols-2 gap-2">
+          <RouterLink to="/collection/mens" class="btn btn-primary">Shop Men</RouterLink>
+          <RouterLink to="/collection/womens" class="btn btn-primary">Shop Women</RouterLink>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 2. CATEGORY ROW ===== -->
+    <section v-if="tiles.length" class="relative overflow-hidden p-2.5 text-white">
+      <ul class="grid gap-2.5 md:grid-cols-3">
+        <li
+          v-for="tile in tiles"
+          :key="tile.id"
+          class="group/tile relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] bg-khaki"
+        >
+          <img
+            v-if="tile.image"
+            :src="tile.image"
+            :alt="tile.name"
+            loading="lazy"
+            class="size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/tile:scale-105"
+          />
+          <div class="pointer-events-none absolute inset-0 z-10 bg-black/15"></div>
+
+          <span class="absolute inset-0 z-20 m-auto flex h-fit w-fit flex-col items-center justify-center gap-2">
+            <span
+              class="btn btn-outline-white pointer-events-none transition-transform duration-500 ease-[var(--ease-sine-in-out)] group-hover/tile:-translate-y-2"
+            >
+              {{ tile.name }}
+            </span>
+            <span
+              class="m-auto flex flex-col items-center justify-center gap-2 opacity-0 transition-opacity duration-500 ease-[var(--ease-sine-in-out)] group-hover/tile:opacity-100"
+            >
+              <RouterLink
+                :to="`/collection?category=${tile.slug}&gender=mens`"
+                class="btn btn-outline-white w-full"
+              >
+                Shop Men
+              </RouterLink>
+              <RouterLink
+                :to="`/collection?category=${tile.slug}&gender=womens`"
+                class="btn btn-outline-white w-full"
+              >
+                Shop Women
+              </RouterLink>
+            </span>
+          </span>
+        </li>
+      </ul>
+    </section>
+
+    <!-- ===== 3. PRODUCT CAROUSEL ===== -->
+    <section class="relative my-10">
+      <div class="mb-6 flex items-center justify-between">
+        <div class="scrollbar-hidden relative flex items-center justify-start gap-5 overflow-x-auto scroll-smooth px-5 md:gap-10">
+          <span class="border-b-2 border-black font-mono text-sm font-medium tracking-wider whitespace-nowrap uppercase md:text-base">
+            Best Sellers
+          </span>
+          <RouterLink
+            to="/collection"
+            class="border-b-2 border-transparent font-mono text-sm tracking-wider whitespace-nowrap uppercase transition-colors duration-300 hover:border-black md:text-base"
+          >
+            Shop All
+          </RouterLink>
+        </div>
+
+        <div class="mr-10 hidden items-center justify-end gap-2.5 md:flex">
+          <button type="button" class="btn btn-icon-black size-10" title="Previous Product" @click="scrollTrack(-1)">
+            <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7" />
+            </svg>
+          </button>
+          <button type="button" class="btn btn-icon-black size-10" title="Next Product" @click="scrollTrack(1)">
+            <svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <LoadingSpinner v-if="loading" />
+
+      <div
+        v-else
+        ref="track"
+        class="scrollbar-hidden flex snap-x snap-mandatory gap-2.5 overflow-x-auto scroll-smooth px-2.5"
+      >
+        <div
+          v-for="product in featuredProducts"
+          :key="product.id"
+          class="w-[calc(50%-0.3125rem)] shrink-0 snap-start md:w-[300px]"
+        >
+          <ProductCard :product="product" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 4. BRAND MESSAGE STRIP ===== -->
+    <section class="px-2.5 pb-2.5">
+      <div class="grid gap-2.5 rounded-[var(--radius)] bg-natural-white px-6 py-14 text-center md:grid-cols-3 md:px-10">
+        <div class="flex flex-col items-center gap-3 px-4">
+          <p class="font-mono text-xs tracking-widest uppercase">Natural Materials</p>
+          <p class="max-w-xs text-sm text-light-charcoal">
+            Merino wool, eucalyptus fibre and sugarcane — softer on your feet, softer on the planet.
+          </p>
+        </div>
+        <div class="flex flex-col items-center gap-3 px-4">
+          <p class="font-mono text-xs tracking-widest uppercase">Free Shipping</p>
+          <p class="max-w-xs text-sm text-light-charcoal">
+            On every order over $100, with free returns and exchanges inside 30 days.
+          </p>
+        </div>
+        <div class="flex flex-col items-center gap-3 px-4">
+          <p class="font-mono text-xs tracking-widest uppercase">Carbon Footprint</p>
+          <p class="max-w-xs text-sm text-light-charcoal">
+            Every product carries its carbon number, the way food carries calories.
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
