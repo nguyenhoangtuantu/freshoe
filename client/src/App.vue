@@ -1,4 +1,7 @@
 <script setup>
+import './style.css'
+import './allbirds-refinements.css'
+import './earth-tones.css'
 import AppHeader from '@/components/layout/AppHeader.vue'
 import AppFooter from '@/components/layout/AppFooter.vue'
 import GlobalBanner from '@/components/layout/GlobalBanner.vue'

@@ -77,6 +77,13 @@ export const useCartStore = defineStore('cart', {
       return this.items.length === 0
     },
 
+    // Số lượng đang có trong giỏ của 1 SP + size (cả guest lẫn DB) — trang sản phẩm
+    // dùng để tính tồn kho trên TỔNG (trong giỏ + lần thêm), giống server ở /cart/add
+    quantityOf() {
+      return (productId, size) =>
+        this.items.find((i) => i.productId === productId && i.size === size)?.quantity || 0
+    },
+
     // Payload gửi cho POST /api/orders/guest
     guestOrderItems(state) {
       return state.localItems

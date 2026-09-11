@@ -33,28 +33,44 @@ const lines = computed(() =>
       lineTotal: isDbItem ? i.lineTotal : Number(i.price || 0) * i.quantity,
       stock: i.stock,
       available: isDbItem ? i.available : !i.unavailable && (i.stock === null || i.stock >= i.quantity),
+      // why this line blocks checkout, if it does
+      issue:
+        i.stock === 0
+          ? 'Sold out'
+          : (isDbItem ? !i.product.isActive : i.unavailable)
+            ? 'No longer available'
+            : i.stock !== null && i.stock < i.quantity
+              ? `Only ${i.stock} left in size ${i.size}`
+              : '',
     }
   }),
 )
 
 const freeShippingGap = computed(() => Math.max(0, 100 - cart.subtotal))
 
-async function changeQuantity(line, delta) {
-  const next = line.quantity + delta
-  if (next < 1) return
-  if (line.stock !== null && next > line.stock) {
-    toast.warning(`Only ${line.stock} left in size ${line.size}`)
-    return
-  }
+async function updateQuantity(line, quantity) {
   updatingKey.value = line.key
   try {
-    await cart.setQuantity(line, next)
+    await cart.setQuantity(line, quantity)
   } catch (e) {
     toast.error(e.response?.data?.error || 'Could not update the quantity')
   } finally {
     updatingKey.value = ''
   }
 }
+
+function changeQuantity(line, delta) {
+  const next = line.quantity + delta
+  if (next < 1) return
+  // Only increases are capped — a line already above stock must still step down
+  if (delta > 0 && line.stock !== null && next > line.stock) {
+    toast.warning(`Only ${line.stock} left in size ${line.size}`)
+    return
+  }
+  updateQuantity(line, next)
+}
+
+const atStockLimit = (line) => line.stock !== null && line.quantity >= line.stock
 
 async function removeLine(line) {
   updatingKey.value = line.key
@@ -94,7 +110,7 @@ function removeCoupon() {
 
 function goToCheckout() {
   if (cart.hasUnavailableItems) {
-    toast.error('Remove the sold-out items before checking out')
+    toast.error('Some items are sold out or over the available stock')
     return
   }
   router.push('/checkout')
@@ -163,8 +179,20 @@ onMounted(() => cart.loadCart())
               </button>
             </div>
 
-            <p v-if="!line.available" class="mt-2 text-xs tracking-wide text-red">
-              {{ line.stock === 0 ? 'Sold out' : 'No longer available' }}
+            <p v-if="line.issue" class="mt-2 text-xs tracking-wide text-red">
+              {{ line.issue }}
+              <button
+                v-if="line.stock > 0 && line.stock < line.quantity"
+                type="button"
+                :disabled="updatingKey === line.key"
+                class="ml-1 cursor-pointer underline transition-colors hover:text-black"
+                @click="updateQuantity(line, line.stock)"
+              >
+                Change to {{ line.stock }}
+              </button>
+            </p>
+            <p v-else-if="atStockLimit(line)" class="mt-2 text-xs tracking-wide text-light-charcoal">
+              Max quantity · {{ line.stock }} in stock
             </p>
             <p v-else-if="line.stock !== null && line.stock <= 5" class="mt-2 text-xs tracking-wide text-red">
               Only {{ line.stock }} left
@@ -184,7 +212,7 @@ onMounted(() => cart.loadCart())
                 <span class="w-8 text-center text-sm">{{ line.quantity }}</span>
                 <button
                   type="button"
-                  :disabled="updatingKey === line.key"
+                  :disabled="updatingKey === line.key || !line.available || atStockLimit(line)"
                   aria-label="Increase quantity"
                   class="flex size-8 cursor-pointer items-center justify-center text-light-charcoal transition-colors hover:text-black disabled:opacity-30"
                   @click="changeQuantity(line, 1)"
@@ -296,7 +324,7 @@ onMounted(() => cart.loadCart())
           </button>
 
           <p v-if="cart.hasUnavailableItems" class="mt-3 text-center text-xs text-red">
-            Remove the sold-out items to continue.
+            Fix the sold-out or over-stock items to continue.
           </p>
         </div>
       </div>

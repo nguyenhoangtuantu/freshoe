@@ -3,6 +3,8 @@ import { ref, computed, onMounted } from 'vue'
 import api from '@/composables/useApi'
 import ProductCard from '@/components/product/ProductCard.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
+import heroDesktop from '@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Desktop_16x9-3.webp'
+import heroMobile from '@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Mobile_9x16_2.webp'
 
 /**
  * Homepage laid out on allbirds' three-module rhythm:
@@ -33,12 +35,18 @@ onMounted(async () => {
   }
 })
 
-const heroImage = computed(() => featuredProducts.value[0]?.images?.[0]?.url || '')
+const colorPalette = [
+  'var(--color-slate-blue)',
+  'var(--color-charcoal-tile)',
+  'var(--color-taupe)',
+  'var(--color-sage-green)',
+]
 
 const tiles = computed(() =>
-  categories.value.slice(0, 3).map((cat, i) => ({
+  categories.value.slice(0, 4).map((cat, i) => ({
     ...cat,
     image: cat.imageUrl || featuredProducts.value[i + 1]?.images?.[0]?.url || '',
+    color: colorPalette[i] || 'var(--color-khaki)',
   })),
 )
 
@@ -56,23 +64,26 @@ function scrollTrack(dir) {
       class="relative m-2.5 flex min-h-[520px] overflow-hidden rounded bg-khaki text-white md:min-h-[640px]"
       style="height: calc(100svh - 5.5rem)"
     >
-      <!-- product still, anchored left so the copy block stays clear -->
-      <img
-        v-if="heroImage"
-        :src="heroImage"
-        alt=""
-        aria-hidden="true"
-        class="pointer-events-none absolute top-1/2 left-1/2 w-[130%] max-w-none -translate-x-1/2 -translate-y-[45%] object-contain drop-shadow-[0_40px_60px_rgb(0_0_0/0.45)] md:left-[30%] md:w-[62%]"
-      />
-      <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-black/20 md:bg-gradient-to-l md:from-black/55 md:via-black/10 md:to-transparent"></div>
+      <!-- Dasher NZ campaign banner. The hero fills the viewport height, so the
+           art follows the viewport's shape: 16:9 for landscape, 9:16 for portrait -->
+      <picture class="pointer-events-none absolute inset-0">
+        <source media="(orientation: landscape)" :srcset="heroDesktop" />
+        <img
+          :src="heroMobile"
+          alt="Dasher NZ sneakers on a city sidewalk"
+          fetchpriority="high"
+          class="size-full object-cover"
+        />
+      </picture>
+      <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/45 via-black/10 to-transparent md:bg-gradient-to-tl md:from-black/45 md:via-transparent md:to-transparent"></div>
 
       <div
-        class="pointer-events-none absolute inset-0 flex size-full flex-col items-start justify-end p-8 pt-20 text-left md:items-end md:p-16 md:text-right"
+        class="pointer-events-none absolute inset-0 flex size-full flex-col items-start justify-end p-5 pt-16 text-left md:flex-row md:justify-end md:items-end md:p-14 md:text-right"
       >
-        <p class="relative z-[var(--z-content)] mb-4 font-mono text-xs/5 font-medium tracking-widest uppercase">
+        <p class="relative z-[var(--z-content)] mb-2 font-mono text-xs/5 font-medium tracking-widest uppercase">
           The New Arrivals Collection
         </p>
-        <h1 class="relative z-[var(--z-content)] mb-6 text-2xl/8 tracking-wide">
+        <h1 class="relative z-[var(--z-content)] mb-6 font-serif text-3xl/8 tracking-wide md:text-4xl/8">
           Wildly Comfortable. Super Natural.
         </h1>
         <div class="pointer-events-auto relative z-[var(--z-content)] grid grid-cols-2 gap-2">
@@ -86,18 +97,19 @@ function scrollTrack(dir) {
     <section v-if="tiles.length" class="relative overflow-hidden p-2.5 text-white">
       <ul class="grid gap-2.5 md:grid-cols-3">
         <li
-          v-for="tile in tiles"
+          v-for="(tile, idx) in tiles"
           :key="tile.id"
-          class="group/tile relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] bg-khaki"
+          class="group/tile relative aspect-[0.77] overflow-hidden rounded-[var(--radius)]"
+          :style="`background-color: ${tile.color}`"
         >
           <img
-            v-if="tile.image"
-            :src="tile.image"
-            :alt="tile.name"
-            loading="lazy"
-            class="size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/tile:scale-105"
-          />
-          <div class="pointer-events-none absolute inset-0 z-10 bg-black/15"></div>
+                v-if="tile.image"
+                :src="tile.image"
+                :alt="tile.name"
+                loading="lazy"
+                class="size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/tile:scale-105"
+              />
+              <div class="pointer-events-none absolute inset-0 z-10 bg-black/15 group-hover/tile:bg-earth-overlay"></div>
 
           <span class="absolute inset-0 z-20 m-auto flex h-fit w-fit flex-col items-center justify-center gap-2">
             <span

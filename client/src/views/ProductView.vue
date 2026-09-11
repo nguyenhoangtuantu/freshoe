@@ -54,6 +54,10 @@ const isOutOfStock = computed(() => {
   return selectedVariant.value.stock <= 0
 })
 
+// Pairs of the selected size already in the cart. Stock is checked against the
+// total (cart + this add), the same rule the server applies on /cart/add.
+const inCartQty = computed(() => cart.quantityOf(product.value?.id, selectedSize.value))
+
 const averageRating = computed(() => {
   if (reviewStats.value.totalReviews > 0) return reviewStats.value.averageRating
   return Number(product.value?.rating || 0)
@@ -116,6 +120,15 @@ async function addToCart() {
   }
   if (isOutOfStock.value) {
     toast.error('This size is sold out')
+    return
+  }
+  const stock = selectedVariant.value?.stock ?? 0
+  if (inCartQty.value + selectedQuantity.value > stock) {
+    toast.warning(
+      inCartQty.value >= stock
+        ? `All ${stock} pairs in size ${selectedSize.value} are already in your cart`
+        : `Only ${stock - inCartQty.value} more available in size ${selectedSize.value}`,
+    )
     return
   }
 
@@ -316,6 +329,12 @@ onMounted(fetchProduct)
             </ul>
             <p v-if="!variants.length" class="text-xs tracking-wide text-light-charcoal">
               No sizes available for this product.
+            </p>
+            <p
+              v-else-if="selectedVariant && selectedVariant.stock > 0 && selectedVariant.stock <= 5"
+              class="text-xs tracking-wide text-red"
+            >
+              Only {{ selectedVariant.stock }} left in size {{ selectedSize }}
             </p>
           </div>
 

@@ -149,7 +149,9 @@ exports.updateItem = asyncHandler(async (req, res) => {
   if (quantity <= 0) {
     await prisma.cartItem.delete({ where: { id: item.id } });
   } else {
-    await assertPurchasable(item.productId, item.size, quantity);
+    // Chi kiem tra ton kho khi TANG: dong dang vuot ton kho (kho bi giam sau khi them)
+    // van phai giam duoc tung buoc, khong bi chan cho toi khi giam dung bang ton kho
+    if (quantity > item.quantity) await assertPurchasable(item.productId, item.size, quantity);
     await prisma.cartItem.update({ where: { id: item.id }, data: { quantity } });
   }
 

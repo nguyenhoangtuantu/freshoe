@@ -71,7 +71,7 @@ onUnmounted(() => document.removeEventListener('click', closeMenus))
         </div>
 
         <div class="flex items-center gap-2">
-          <RouterLink to="/collection" aria-label="Search" class="p-1">
+          <RouterLink to="/search" aria-label="Search" class="p-1">
             <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.25">
               <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.5-4.5m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
@@ -114,7 +114,7 @@ onUnmounted(() => document.removeEventListener('click', closeMenus))
 
         <div class="flex flex-1 items-center justify-end gap-4">
           <RouterLink
-            to="/collection"
+            to="/search"
             aria-label="Search"
             class="[transition:opacity_0.2s_var(--ease-sine-in-out)] hover:opacity-60"
           >
