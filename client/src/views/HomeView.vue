@@ -5,6 +5,9 @@ import ProductCard from '@/components/product/ProductCard.vue'
 import LoadingSpinner from '@/components/ui/LoadingSpinner.vue'
 import heroDesktop from '@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Desktop_16x9-3.webp'
 import heroMobile from '@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Mobile_9x16_2.webp'
+import promoTravel from '@/assets/banners/promo-summer-travel.webp'
+import promoArrivals from '@/assets/banners/promo-new-arrivals.webp'
+import promoColors from '@/assets/banners/promo-fresh-colors.webp'
 
 /**
  * Homepage laid out on allbirds' three-module rhythm:
@@ -95,11 +98,11 @@ function scrollTrack(dir) {
 
     <!-- ===== 2. CATEGORY ROW ===== -->
     <section v-if="tiles.length" class="relative overflow-hidden p-2.5 text-white">
-      <ul class="grid gap-2.5 md:grid-cols-3">
+      <ul class="grid grid-cols-2 gap-2.5 md:grid-cols-4">
         <li
           v-for="(tile, idx) in tiles"
           :key="tile.id"
-          class="group/tile relative aspect-[0.77] overflow-hidden rounded-[var(--radius)]"
+          class="group/tile relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] transition-[border-radius] duration-700 ease-[var(--ease-sine-in-out)] hover:rounded-[999px]"
           :style="`background-color: ${tile.color}`"
         >
           <img
@@ -184,8 +187,80 @@ function scrollTrack(dir) {
       </div>
     </section>
 
-    <!-- ===== 4. BRAND MESSAGE STRIP ===== -->
-    <section class="px-2.5 pb-2.5">
+    <!-- ===== 4. PROMOTIONAL BANNERS (allbirds-style 3-up) ===== -->
+    <section class="grid grid-cols-1 gap-2.5 px-2.5 md:grid-cols-3">
+      <!-- Card 1: Summer Travel Essentials -->
+      <div class="group/promo relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] bg-khaki text-white md:aspect-auto md:min-h-[560px]">
+        <img
+          :src="promoTravel"
+          alt="Summer Travel Essentials"
+          loading="lazy"
+          class="absolute inset-0 size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/promo:scale-105"
+        />
+        <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"></div>
+        <div class="absolute inset-0 flex flex-col justify-between p-6">
+          <div></div>
+          <div>
+            <h2 class="mb-6 font-serif text-2xl leading-tight tracking-wide md:text-3xl">
+              Summer Travel Essentials
+            </h2>
+            <div class="grid grid-cols-2 gap-2">
+              <RouterLink to="/collection?gender=mens" class="btn btn-outline-white">Shop Men</RouterLink>
+              <RouterLink to="/collection?gender=womens" class="btn btn-outline-white">Shop Women</RouterLink>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: New Arrivals -->
+      <div class="group/promo relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] bg-khaki text-white md:aspect-auto md:min-h-[560px]">
+        <img
+          :src="promoArrivals"
+          alt="New Arrivals"
+          loading="lazy"
+          class="absolute inset-0 size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/promo:scale-105"
+        />
+        <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"></div>
+        <div class="absolute inset-0 flex flex-col justify-between p-6">
+          <div></div>
+          <div>
+            <h2 class="mb-6 font-serif text-2xl leading-tight tracking-wide md:text-3xl">
+              New Arrivals
+            </h2>
+            <div class="grid grid-cols-2 gap-2">
+              <RouterLink to="/collection?gender=mens" class="btn btn-outline-white">Shop Men</RouterLink>
+              <RouterLink to="/collection?gender=womens" class="btn btn-outline-white">Shop Women</RouterLink>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 3: Fresh Colors For Summer -->
+      <div class="group/promo relative aspect-[0.77] overflow-hidden rounded-[var(--radius)] bg-khaki text-white md:aspect-auto md:min-h-[560px]">
+        <img
+          :src="promoColors"
+          alt="Fresh Colors For Summer"
+          loading="lazy"
+          class="absolute inset-0 size-full object-cover transition-transform duration-700 ease-[var(--ease-sine-in-out)] group-hover/promo:scale-105"
+        />
+        <div class="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-black/10 to-transparent"></div>
+        <div class="absolute inset-0 flex flex-col justify-between p-6">
+          <div></div>
+          <div>
+            <h2 class="mb-6 font-serif text-2xl leading-tight tracking-wide md:text-3xl">
+              Fresh Colors For Summer
+            </h2>
+            <div class="grid grid-cols-2 gap-2">
+              <RouterLink to="/collection?gender=mens" class="btn btn-outline-white">Shop Men</RouterLink>
+              <RouterLink to="/collection?gender=womens" class="btn btn-outline-white">Shop Women</RouterLink>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 5. BRAND MESSAGE STRIP ===== -->
+    <section class="px-2.5 pb-2.5 pt-2.5">
       <div class="grid gap-2.5 rounded-[var(--radius)] bg-natural-white px-6 py-14 text-center md:grid-cols-3 md:px-10">
         <div class="flex flex-col items-center gap-3 px-4">
           <p class="font-mono text-xs tracking-widest uppercase">Natural Materials</p>
