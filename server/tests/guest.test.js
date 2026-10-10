@@ -128,7 +128,9 @@ async function runEmailConflict(guest, guestEmail) {
 
   const realUser = new Client('real');
   const realEmail = 'real' + uniq + '@t.com';
-  await realUser.post('/api/auth/register', { name: 'Nguoi That', email: realEmail, password: 'matkhau123' });
+  const reg1 = await realUser.post('/api/auth/register', { name: 'Nguoi That', email: realEmail, password: 'matkhau123' });
+  const otp1 = reg1.data.details?.debugOtp;
+  await realUser.post('/api/auth/register', { name: 'Nguoi That', email: realEmail, password: 'matkhau123', otp: otp1 });
 
   const v = await pickInStock(10);
   const r = await new Client('attacker').post('/api/orders/guest', {
@@ -176,8 +178,13 @@ async function runUpgrade(guestEmail) {
   check('truoc khi dang ky da co 2 don khach', ordersBefore === 2, { ordersBefore });
 
   const c = new Client('upgrade');
-  const r = await c.post('/api/auth/register', { name: 'Nguyen Van That', email: guestEmail, password: 'matkhaumoi123' });
-  check('dang ky bang email khach cu -> 201 (KHONG bao EMAIL_TAKEN)', r.status === 201, r.data);
+  const tryWithoutOtp = await c.post('/api/auth/register', { name: 'Nguyen Van That', email: guestEmail, password: 'matkhaumoi123' });
+  check('dang ky email khach cu ma KHONG co OTP -> bi chan 403 OTP_REQUIRED', tryWithoutOtp.status === 403 && tryWithoutOtp.data.code === 'OTP_REQUIRED', tryWithoutOtp.data);
+
+  // Lay debugOtp tu response (dev mode) hoac goi send-otp
+  const validOtp = tryWithoutOtp.data.details?.debugOtp;
+  const r = await c.post('/api/auth/register', { name: 'Nguyen Van That', email: guestEmail, password: 'matkhaumoi123', otp: validOtp });
+  check('dang ky co OTP hop le -> 201 (KHONG bao EMAIL_TAKEN)', r.status === 201, r.data);
   check('id User GIU NGUYEN (khong tao ban ghi moi)', r.data.user && r.data.user.id === guestUserBefore.id, { old: guestUserBefore.id, new: r.data.user && r.data.user.id });
   check('sau nang cap: role user, isGuest bien mat khoi response', r.data.user.role === 'user', r.data.user);
 
@@ -198,12 +205,15 @@ async function runUpgrade(guestEmail) {
   const r2 = await dup.post('/api/auth/register', { name: 'X', email: guestEmail, password: 'khac123456' });
   check('dang ky lai email DA la tai khoan that -> 409 EMAIL_TAKEN', r2.status === 409 && r2.data.code === 'EMAIL_TAKEN', r2.data);
 
-  // Guest MOI (chua tung mua) dang ky binh thuong van hoat dong nhu cu
+  // Guest MOI (chua tung mua) dang ky binh thuong van hoat dong qua OTP
   section('Dang ky email hoan toan moi (chua tung la khach) van binh thuong');
   const freshEmail = 'fresh' + uniq + '@t.com';
   const freshClient = new Client('fresh');
   const r3 = await freshClient.post('/api/auth/register', { name: 'Nguoi Moi', email: freshEmail, password: 'matkhau123' });
-  check('dang ky email moi hoan toan -> 201', r3.status === 201, r3.data);
+  check('dang ky email moi hoan toan -> yeu cau OTP', r3.status === 403 && r3.data.code === 'OTP_REQUIRED', r3.data);
+  const otpFresh = r3.data.details?.debugOtp;
+  const r4 = await freshClient.post('/api/auth/register', { name: 'Nguoi Moi', email: freshEmail, password: 'matkhau123', otp: otpFresh });
+  check('kich hoat OTP -> 201', r4.status === 201, r4.data);
   const freshRow = await prisma.user.findUnique({ where: { email: freshEmail } });
   check('isGuest = false ngay tu dau', freshRow.isGuest === false, freshRow);
 }

@@ -32,10 +32,28 @@ const authLimiter = rateLimit({
 // Rieng cho dang ky (chat hon: chong spam tao tai khoan)
 const registerLimiter = rateLimit({
   windowMs: WINDOW_MS,
-  max: num(process.env.REGISTER_RATE_LIMIT_MAX, 5),
+  max: num(process.env.REGISTER_RATE_LIMIT_MAX, process.env.NODE_ENV === 'production' ? 5 : 50),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Tao tai khoan qua nhieu lan, thu lai sau 15 phut', code: 'RATE_LIMITED' },
 });
 
-module.exports = { generalLimiter, authLimiter, registerLimiter };
+// Rieng cho gui OTP (chong spam bom mail / brute force)
+const otpLimiter = rateLimit({
+  windowMs: WINDOW_MS,
+  max: num(process.env.OTP_RATE_LIMIT_MAX, 5),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Yeu cau gui OTP qua nhieu lan, thu lai sau 15 phut', code: 'RATE_LIMITED' },
+});
+
+// Rieng cho dat hang (chong spam tao don / DoS giam kho hang)
+const orderLimiter = rateLimit({
+  windowMs: num(process.env.ORDER_RATE_LIMIT_WINDOW_MINUTES, 10) * 60 * 1000,
+  max: num(process.env.ORDER_RATE_LIMIT_MAX, process.env.NODE_ENV === 'production' ? 5 : 50),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Ban da dat hang qua nhieu lan trong thoi gian ngan. Vui long thu lai sau 10 phut.', code: 'RATE_LIMITED' },
+});
+
+module.exports = { generalLimiter, authLimiter, registerLimiter, otpLimiter, orderLimiter };

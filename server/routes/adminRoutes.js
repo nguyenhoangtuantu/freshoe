@@ -4,7 +4,7 @@ const { body, param } = require('express-validator');
 const validate = require('../middleware/validate');
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
-const c = require('../controllers/adminController');
+const c = require('../controllers/admin');
 
 const router = express.Router();
 

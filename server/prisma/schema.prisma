@@ -211,3 +211,20 @@ model CouponUsage {
 
   @@unique([couponId, userId])
 }
+
+// ==================== EMAIL OTP ====================
+// [SECURITY] Xac minh quyen so huu email chong Guest Account Takeover
+model EmailOtp {
+  id        Int      @id @default(autoincrement())
+  email     String
+  otpHash   String
+  purpose   String   @default("guest_upgrade")
+  attempts  Int      @default(0) // Toi da 5 lan thu sai
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([email, purpose])
+  @@index([email])
+}
+

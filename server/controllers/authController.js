@@ -6,6 +6,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const ApiError = require('../utils/ApiError');
 const { signToken } = require('../utils/jwt');
 const { setAuthCookies, clearAuthCookies } = require('../utils/cookies');
+const otpService = require('../utils/otp');
 
 // address luu duoi dang JSON string trong DB -> parse an toan khi tra ve
 function parseAddress(raw) {
@@ -30,22 +31,56 @@ function publicUser(user) {
 }
 
 // POST /api/auth/register
-// [GUEST CHECKOUT] Neu email nay da tung dat hang o dang khach (isGuest=true, password=null),
-// "nang cap" luon ban ghi do thanh tai khoan that thay vi bao EMAIL_TAKEN — toan bo don hang
-// cu (Order.userId da tro san vao User nay) tu dong hien ra trong lich su mua khong can lam gi them.
-//
-// [LUU Y BAO MAT] Du an nay khong co xac thuc email (khong gui OTP/magic link). Vi vay ai go dung
-// email cua mot khach da tung mua deu "nang cap" duoc va thay lich su mua cua nguoi do — giong het
-// gioi han cua route tra cuu don khach (mo ta o orderController). Trien khai that nen them xac thuc
-// email (vd gui link xac nhan) truoc khi cho nang cap tai khoan theo cach nay.
+// [SECURITY FIX: GUEST ACCOUNT TAKEOVER]
+// Neu email nay da tung dat hang o dang khach (isGuest=true, password=null),
+// BAT BUOC phai xac minh ma OTP duoc gui toi email truoc khi cho phep dat mat khau va nang cap tai khoan.
+// Neu khong co OTP hop le, tu choi voi code 'OTP_REQUIRED' va tu dong gui ma OTP ve hom thu cho khach.
 exports.register = asyncHandler(async (req, res) => {
-  const { name, email, password, phone } = req.body;
+  const { name, email, password, phone, otp } = req.body;
   const normalizedEmail = email.toLowerCase().trim();
 
   const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
 
   let user;
   const hashedPassword = await bcrypt.hash(password, 10);
+
+  if (existing && !existing.isGuest) {
+    // Email da la tai khoan that (co mat khau) -> khong cho dang ky de.
+    throw ApiError.conflict('Email nay da duoc dang ky', 'EMAIL_TAKEN');
+  }
+
+  // [SECURITY] BAT BUOC XAC MINH OTP EMAIL CHO MOI TAI KHOAN DANG KY
+  if (!otp) {
+    let otpResult = null;
+    try {
+      otpResult = await otpService.generateAndSaveOtp(normalizedEmail, 'registration');
+    } catch (err) {
+      if (err.code === 'OTP_COOLDOWN') {
+        throw ApiError.forbidden(
+          'Ma OTP da duoc gui toi email cua ban gan day. Vui long kiem tra hop thu va nhap ma OTP.',
+          'OTP_REQUIRED',
+          { requireOtp: true }
+        );
+      }
+      throw err;
+    }
+
+    throw ApiError.forbidden(
+      'Ma OTP xac minh da duoc gui toi email cua ban. Vui long kiem tra hop thu va nhap ma OTP de kich hoat tai khoan.',
+      'OTP_REQUIRED',
+      {
+        requireOtp: true,
+        expiresInSeconds: otpResult?.expiresInSeconds,
+        debugOtp: otpResult?.debugOtp,
+      }
+    );
+  }
+
+  // Co OTP gui len -> Tien hanh xac minh
+  const verification = await otpService.verifyOtp(normalizedEmail, otp, 'registration');
+  if (!verification.valid) {
+    throw ApiError.badRequest(verification.message, verification.code);
+  }
 
   if (existing && existing.isGuest && existing.password === null) {
     // Nang cap tai khoan khach -> tai khoan that. Giu nguyen id (va moi Order/Review gan voi id do).
@@ -58,9 +93,6 @@ exports.register = asyncHandler(async (req, res) => {
         isGuest: false,
       },
     });
-  } else if (existing) {
-    // Email da la tai khoan that (co mat khau) -> khong cho dang ky de.
-    throw ApiError.conflict('Email nay da duoc dang ky', 'EMAIL_TAKEN');
   } else {
     user = await prisma.user.create({
       data: {
@@ -77,6 +109,26 @@ exports.register = asyncHandler(async (req, res) => {
   setAuthCookies(res, token);
 
   res.status(201).json({ user: publicUser(user) });
+});
+
+// POST /api/auth/send-otp
+exports.sendOtp = asyncHandler(async (req, res) => {
+  const { email, purpose = 'guest_upgrade' } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  // Kiem tra email neu la guest_upgrade
+  if (purpose === 'guest_upgrade') {
+    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+    if (existing && !existing.isGuest) {
+      throw ApiError.conflict('Email nay da co tai khoan that. Vui long dang nhap.', 'EMAIL_TAKEN');
+    }
+  }
+
+  const result = await otpService.generateAndSaveOtp(normalizedEmail, purpose);
+  res.json({
+    message: 'Ma OTP da duoc gui toi email cua ban',
+    ...result,
+  });
 });
 
 // POST /api/auth/login

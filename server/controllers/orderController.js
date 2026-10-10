@@ -11,6 +11,7 @@ const { D, round2, shippingFeeFor } = require('../utils/money');
 const { checkCouponRules } = require('../utils/coupon');
 const { orderSummary, orderFull } = require('../utils/serializers');
 const { hasRetryablePgCode } = require('../utils/pgErrors');
+const { verifyCaptcha } = require('../utils/captcha');
 
 // Voi isolationLevel Serializable, nhieu don cung tranh 1 dong ton kho se bi Postgres
 // abort bot (loi 40001 -> Prisma P2034). Do la co che binh thuong, khong phai loi du lieu.
@@ -385,17 +386,43 @@ async function findOrCreateGuestUser({ name, email, phone }) {
 // POST /api/orders/guest — [GUEST CHECKOUT] dat hang khong can dang nhap/dang ky.
 // Gio hang gui thang trong body (khach khong co Cart trong DB, gio hang nam o localStorage phia FE).
 exports.createGuestOrder = asyncHandler(async (req, res) => {
-  const { contact, shippingAddress, note } = req.body;
+  const { contact, shippingAddress, note, captchaToken } = req.body;
   const paymentMethod = req.body.paymentMethod || 'cod';
   const couponCode = req.body.couponCode ? String(req.body.couponCode).trim().toUpperCase() : null;
+
+  // [SECURITY: BOT DEFENSE] Xac minh CAPTCHA neu co cau hinh
+  await verifyCaptcha(captchaToken, req.ip);
 
   const guestItems = normalizeGuestItems(req.body.items);
   if (guestItems.length === 0) {
     throw ApiError.badRequest('Gio hang dang trong hoac khong hop le', 'EMPTY_CART');
   }
 
+  // [SECURITY: INVENTORY DOS DEFENSE] Gioi han tong so luong tren 1 don COD khach vang lai
+  const totalQuantity = guestItems.reduce((sum, item) => sum + item.quantity, 0);
+  if (totalQuantity > 10) {
+    throw ApiError.badRequest(
+      'Khach vang lai chi duoc dat toi da 10 doi giay tren mot don hang COD',
+      'EXCEEDED_MAX_GUEST_QUANTITY'
+    );
+  }
+
   const guestUser = await findOrCreateGuestUser(contact);
   const userId = guestUser.id;
+
+  // [SECURITY: INVENTORY DOS DEFENSE] Chan spam flood tao nhieu don Pending lam can kiet kho hang
+  const pendingCount = await prisma.order.count({
+    where: {
+      userId: guestUser.id,
+      status: 'pending',
+    },
+  });
+  if (pendingCount >= 3) {
+    throw ApiError.badRequest(
+      'Ban dang co 3 don hang dang cho xu ly. Vui long cho shop xac nhan cac don cu truoc khi dat tiep.',
+      'TOO_MANY_PENDING_ORDERS'
+    );
+  }
 
   let order = null;
   for (let attempt = 1; ; attempt++) {
@@ -450,9 +477,12 @@ exports.lookupOrder = asyncHandler(async (req, res) => {
 // POST /api/orders
 exports.createOrder = asyncHandler(async (req, res) => {
   const userId = req.user.id;
-  const { shippingAddress, note } = req.body;
+  const { shippingAddress, note, captchaToken } = req.body;
   const paymentMethod = req.body.paymentMethod || 'cod';
   const couponCode = req.body.couponCode ? String(req.body.couponCode).trim().toUpperCase() : null;
+
+  // [SECURITY: BOT DEFENSE] Xac minh CAPTCHA neu co cau hinh
+  await verifyCaptcha(captchaToken, req.ip);
 
   // Pre-check ngoai transaction: bao loi som, khoi mo transaction Serializable vo ich
   const cart = await prisma.cart.findUnique({

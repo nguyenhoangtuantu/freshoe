@@ -3,6 +3,7 @@ const express = require('express');
 const { body, param, query } = require('express-validator');
 const validate = require('../middleware/validate');
 const auth = require('../middleware/auth');
+const { orderLimiter } = require('../middleware/rateLimiter');
 const c = require('../controllers/orderController');
 
 const router = express.Router();
@@ -22,6 +23,7 @@ const orderBodyValidators = [
     .withMessage('Phuong thuc thanh toan khong hop le'),
   body('couponCode').optional({ values: 'falsy' }).trim().isLength({ max: 50 }),
   body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
+  body('captchaToken').optional().trim(),
 ];
 
 // ============================================================
@@ -30,13 +32,15 @@ const orderBodyValidators = [
 // ============================================================
 
 // POST /api/orders/guest — dat hang khong dang nhap. Gio hang gui thang trong body.items
+// [SECURITY: INVENTORY DOS DEFENSE] Ap dung orderLimiter + gioi han so luong toi da cho khach vang lai
 router.post(
   '/guest',
+  orderLimiter,
   [
-    body('items').isArray({ min: 1, max: 50 }).withMessage('Gio hang dang trong hoac qua nhieu mon'),
+    body('items').isArray({ min: 1, max: 10 }).withMessage('Gio hang khach vang lai toi da 10 mat hang'),
     body('items.*.productId').isInt({ min: 1 }).withMessage('productId khong hop le').toInt(),
     body('items.*.size').trim().notEmpty().withMessage('Thieu size'),
-    body('items.*.quantity').isInt({ min: 1, max: 99 }).withMessage('So luong tu 1 den 99').toInt(),
+    body('items.*.quantity').isInt({ min: 1, max: 5 }).withMessage('So luong tu 1 den 5 doi moi mau cho khach vang lai').toInt(),
     body('contact').isObject().withMessage('Thieu thong tin lien he'),
     body('contact.name').trim().notEmpty().withMessage('Vui long nhap ho ten').isLength({ max: 100 }),
     body('contact.email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
@@ -64,7 +68,7 @@ router.get(
 // ============================================================
 router.use(auth);
 
-router.post('/', orderBodyValidators, validate, c.createOrder);
+router.post('/', orderLimiter, orderBodyValidators, validate, c.createOrder);
 
 router.get('/', c.listOrders);
 
