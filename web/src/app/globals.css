@@ -1,0 +1,398 @@
+/* web/src/app/globals.css
+   ------------------------------------------------------------------
+   Design system port từ client/src/style.css (Tailwind v4) sang
+   Tailwind v3. Token màu/typography nằm trong tailwind.config.ts;
+   file này giữ các CSS variable runtime + component layer nguyên bản.
+
+   Typeface substitutions (bản gốc của allbirds có license, không nhúng được):
+     Geograph      -> Be Vietnam Pro   (--font-sans)
+     Self Modern   -> Playfair Display (--font-serif)
+     Akkurat Mono  -> JetBrains Mono   (--font-mono)
+   ------------------------------------------------------------------ */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* === COLORS (dùng cho arbitrary value trong class) === */
+  --color-black: #212121;
+  --color-white: #fff;
+  --color-natural-white: #e0dacf;
+  --color-natural-white-60: #ece9e2;
+  --color-natural-white-25: #f5f4f1;
+  --color-midnight: #03143b;
+  --color-charcoal: #52525b;
+  --color-light-charcoal: #575757;
+  --color-light-charcoal-30: #57575730;
+  --color-red: #9c0f0f;
+  --color-stroke: #cdcdcd;
+  --color-khaki: #443828;
+  --color-green: #10714e;
+
+  /* === EARTH TONES (category tiles) === */
+  --color-slate-blue: #5c6b7a;
+  --color-charcoal-tile: #4a4a4a;
+  --color-taupe: #8c7b6c;
+  --color-sage-green: #7a8b6e;
+
+  /* === RADIUS === */
+  --radius: 20px;
+
+  /* === EASING === */
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
+  --ease-sine-in: cubic-bezier(0.12, 0, 0.39, 0);
+  --ease-sine-out: cubic-bezier(0.61, 1, 0.88, 1);
+  --ease-sine-in-out: cubic-bezier(0.37, 0, 0.63, 1);
+
+  /* === Z-INDEX SYSTEM === */
+  --z-base: 0;
+  --z-content: 10;
+  --z-swiper-button: 10;
+  --z-background-overlay: 30;
+  --z-floating-card: 40;
+  --z-widget: 45;
+  --z-filter-dropdown: 50;
+  --z-floating-widget: 60;
+  --z-navigation-content: 70;
+  --z-header: 80;
+  --z-global-banner: 85;
+  --z-takeover: 90;
+
+  /* floating header pill: 40px mobile, 48px desktop, inset 10px (20px từ lg) */
+  --header-height: 2.5rem;
+  --header-inset: 0.625rem;
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --header-height: 3rem;
+    --header-inset: 1.25rem;
+  }
+}
+
+@layer base {
+  body {
+    background-color: var(--color-natural-white-60);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.5;
+    color: var(--color-black);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* allbirds không dùng serif cho heading — tất cả là sans, weight 400 */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 400;
+  }
+
+  ::selection {
+    background-color: var(--color-black);
+    color: var(--color-natural-white-60);
+  }
+
+  /* Ẩn scrollbar toàn cục (allbirds-refinements.css) */
+  html {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  html::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ===================================================================
+   COMPONENT LAYER
+   =================================================================== */
+@layer components {
+  /* --- Page shell: chừa chỗ cho header pill nổi ------------------- */
+  .page {
+    padding-top: calc(var(--header-height) + var(--header-inset) * 2 + 0.75rem);
+    padding-inline: 0.625rem;
+  }
+  @media (min-width: 768px) {
+    .page {
+      padding-inline: 1.25rem;
+    }
+  }
+
+  /* --- Micro label: 12px / medium / uppercase / tracking-wider ---- */
+  .eyebrow {
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  /* --- Buttons ---------------------------------------------------- */
+  .btn {
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    border-radius: 3.40282e38px;
+    padding-inline: 1rem;
+    padding-block: 0.5rem;
+    text-align: center;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    line-height: 1.25;
+    font-weight: 500;
+    letter-spacing: 0.025em;
+    white-space: nowrap;
+    color: var(--color-black);
+    text-transform: uppercase;
+    transition:
+      background-color 0.2s var(--ease-sine-in-out),
+      color 0.2s var(--ease-sine-in-out),
+      border-color 0.2s var(--ease-sine-in-out),
+      opacity 0.2s var(--ease-sine-out);
+  }
+  .btn:focus-visible {
+    outline: 2px solid #155dfc;
+    outline-offset: 2px;
+  }
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .btn-primary {
+    border: 1px solid var(--color-white);
+    background-color: var(--color-white);
+    color: var(--color-black);
+  }
+  .btn-secondary {
+    border: 1px solid var(--color-black);
+    background-color: var(--color-black);
+    color: var(--color-white);
+  }
+  .btn-outline-black {
+    border: 1px solid var(--color-black);
+    background-color: transparent;
+    color: var(--color-black);
+  }
+  .btn-outline-white {
+    border: 1px solid var(--color-white);
+    background-color: transparent;
+    color: var(--color-white);
+  }
+
+  @media (hover: hover) {
+    .btn-primary:hover:not(:disabled) {
+      border-color: var(--color-black);
+      background-color: var(--color-black);
+      color: var(--color-white);
+    }
+    .btn-secondary:hover:not(:disabled) {
+      border-color: var(--color-light-charcoal);
+      background-color: var(--color-light-charcoal);
+      color: var(--color-white);
+    }
+    .btn-outline-black:hover:not(:disabled) {
+      background-color: var(--color-black);
+      color: var(--color-white);
+    }
+    .btn-outline-white:hover:not(:disabled) {
+      background-color: var(--color-white);
+      color: var(--color-black);
+    }
+  }
+
+  .btn-small {
+    padding-inline: 0.75rem;
+    padding-block: 0.5rem;
+    font-size: 11px;
+  }
+  .btn-large {
+    padding-inline: 0.875rem;
+    padding-block: 0.625rem;
+    font-size: 0.875rem;
+    line-height: calc(1.25 / 0.875);
+  }
+
+  .btn-icon-black,
+  .btn-icon-white {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 3.40282e38px;
+    padding: 0;
+    background-color: transparent;
+  }
+  .btn-icon-black {
+    border: 1px solid var(--color-black);
+    color: var(--color-black);
+  }
+  .btn-icon-white {
+    border: 1px solid var(--color-white);
+    color: var(--color-white);
+  }
+  @media (hover: hover) {
+    .btn-icon-black:hover {
+      background-color: var(--color-black);
+      color: var(--color-white);
+    }
+    .btn-icon-white:hover {
+      background-color: var(--color-white);
+      color: var(--color-black);
+    }
+  }
+
+  .btn-add-to-cart {
+    flex-grow: 1;
+    max-width: 342px;
+  }
+
+  /* --- Size selector ---------------------------------------------- */
+  .btn-size {
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding-block: 0.75rem;
+    border: 1px solid var(--color-stroke);
+    border-radius: 0.125rem;
+    font-size: 0.75rem;
+    line-height: calc(1 / 0.75);
+    font-weight: 500;
+    background-color: transparent;
+    transition:
+      color 0.2s var(--ease-sine-in-out),
+      background-color 0.2s var(--ease-sine-in-out),
+      border-color 0.2s var(--ease-sine-in-out);
+  }
+  .btn-size:disabled {
+    cursor: not-allowed;
+    color: #99a1af;
+    opacity: 0.7;
+  }
+  @media (hover: hover) {
+    .btn-size:hover:not(:disabled):not(.btn-size--selected) {
+      background-color: var(--color-light-charcoal-30);
+    }
+  }
+  .btn-size--selected {
+    border-color: var(--color-black);
+    background-color: var(--color-black);
+    color: var(--color-white);
+  }
+
+  /* allbirds' .crossed-bg — gạch chéo qua size hết hàng */
+  .crossed-bg {
+    background: linear-gradient(
+      to top right,
+      transparent 0 calc(50% - 0.8px),
+      #00000080 50%,
+      transparent calc(50% + 0.8px) 100%
+    );
+  }
+
+  /* --- Checkbox ---------------------------------------------------- */
+  .checkbox {
+    appearance: none;
+    display: grid;
+    place-content: center;
+    border: 1px solid var(--color-black);
+    padding: 0.125rem;
+    cursor: pointer;
+  }
+  .checkbox::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    box-shadow: inset 1em 1em var(--color-black);
+    transition: transform 50ms ease-in-out;
+    transform: scale(0);
+  }
+  .checkbox:checked::before {
+    transform: scale(1);
+  }
+
+  /* --- Form field: input pill trắng ------------------------------- */
+  .field {
+    width: 100%;
+    border: 1px solid var(--color-stroke);
+    border-radius: 3.40282e38px;
+    background-color: var(--color-white);
+    padding: 0.625rem 1rem;
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--color-black);
+    transition: border-color 0.2s var(--ease-sine-in-out);
+  }
+  .field::placeholder {
+    color: var(--color-light-charcoal);
+  }
+  .field:focus {
+    outline: none;
+    border-color: var(--color-black);
+  }
+  textarea.field {
+    border-radius: 0.75rem;
+    resize: vertical;
+  }
+  select.field {
+    appearance: none;
+    cursor: pointer;
+    padding-right: 2.5rem;
+  }
+
+  /* --- Surfaces ---------------------------------------------------- */
+  .card {
+    border-radius: 1rem;
+    background-color: var(--color-white);
+  }
+
+  /* --- Pill toggle group (Men / Women switch) --------------------- */
+  .pill-group {
+    display: flex;
+    gap: 0.25rem;
+    border-radius: 3.40282e38px;
+    border: 1px solid var(--color-black);
+    padding: 0.25rem;
+  }
+}
+
+/* ===================================================================
+   UTILITIES
+   =================================================================== */
+.scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+/* allbirds-refinements.css — footer link hover + nav micro-delay */
+footer a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+nav a {
+  transition-delay: 50ms;
+}
+
+.img-loading {
+  filter: blur(10px);
+  transform: scale(1.05);
+}
+
+.tile-image {
+  aspect-ratio: 0.77;
+  object-fit: cover;
+}
