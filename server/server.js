@@ -100,7 +100,16 @@ app.use('/api', generalLimiter);
 app.use('/api/auth/login', authLimiter);
 app.use('/api/auth/register', registerLimiter);
 
-// ---------- Health check ----------
+// ---------- Health check & Root ----------
+app.get('/', (req, res) => {
+  res.json({
+    name: 'Freshoe Backend API',
+    status: 'online',
+    health: '/api/health',
+    time: new Date().toISOString(),
+  });
+});
+
 app.get('/api/health', async (req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
