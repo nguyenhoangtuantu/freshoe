@@ -374,7 +374,37 @@ async function runReviewAdmin(A, B, admin) {
   section('Reviews');
   const p = await prisma.product.findFirst({ where: { isActive: true, reviewCount: 0 }, orderBy: { id: 'asc' } });
 
-  let r = await A.post('/api/reviews', { productId: p.id, rating: 5, comment: 'Giay rat em chan' });
+  // [SECURITY] Chua mua va nhan hang -> phai bi chan
+  let r = await A.post('/api/reviews', { productId: p.id, rating: 5, comment: 'Chua mua ma danh gia' });
+  check('chua mua hoac chua nhan hang phai bi chan -> 403', r.status === 403 && r.data.code === 'PURCHASE_REQUIRED', r.data);
+
+  // Tao don hang da giao (delivered) de thoa man dieu kien verified purchase cho A va B
+  const dbUserA = await prisma.user.findUnique({ where: { email: userA.email } });
+  const dbUserB = await prisma.user.findUnique({ where: { email: userB.email } });
+  await prisma.order.create({
+    data: {
+      userId: dbUserA.id,
+      orderNumber: 'REV-A-' + uniq,
+      status: 'delivered',
+      subtotal: 100,
+      total: 100,
+      shippingAddress: JSON.stringify(ADDRESS),
+      items: { create: [{ productId: p.id, productTitle: p.title, size: '9', quantity: 1, price: 100 }] },
+    },
+  });
+  await prisma.order.create({
+    data: {
+      userId: dbUserB.id,
+      orderNumber: 'REV-B-' + uniq,
+      status: 'delivered',
+      subtotal: 100,
+      total: 100,
+      shippingAddress: JSON.stringify(ADDRESS),
+      items: { create: [{ productId: p.id, productTitle: p.title, size: '9', quantity: 1, price: 100 }] },
+    },
+  });
+
+  r = await A.post('/api/reviews', { productId: p.id, rating: 5, comment: 'Giay rat em chan' });
   check('tao review -> 201', r.status === 201, r.data);
   check('review khong lo email nguoi danh gia', !JSON.stringify(r.data.review).includes('@'), r.data.review);
 

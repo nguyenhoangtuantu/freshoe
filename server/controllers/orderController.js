@@ -183,16 +183,18 @@ async function createOrderTransaction({
         const check = checkCouponRules(coupon, subtotal);
         if (!check.ok) throw ApiError.badRequest(check.message, check.code);
 
-        // 2a. Tru tong luot — atomic: chi tru duoc khi usedCount van con duoi han muc
-        const couponResult = await tx.coupon.updateMany({
-          where: { id: coupon.id, usedCount: { lt: coupon.usageLimit } },
-          data: { usedCount: { increment: 1 } },
-        });
-        if (couponResult.count === 0) {
-          throw ApiError.badRequest('Ma giam gia da het luot su dung', 'COUPON_EXHAUSTED');
+        // [SECURITY: COUPON HARVESTING DEFENSE]
+        // Khach vang lai khong co dinh danh xac thuc (de dung email ao de vet can ma).
+        // Ma giam gia co gioi han per-user (usagePerUser) BAT BUOC phai dang nhap tai khoan that.
+        const orderUser = await tx.user.findUnique({ where: { id: userId } });
+        if (orderUser?.isGuest) {
+          throw ApiError.badRequest(
+            'Ma giam gia nay yeu cau dang nhap tai khoan de su dung',
+            'COUPON_REQUIRES_LOGIN'
+          );
         }
 
-        // 2b. Tru luot per-user — atomic [v3.1 FIX A]
+        // 2a. Kiem tra luot per-user truoc [v3.1 FIX A]
         if (coupon.usagePerUser < 1) {
           throw ApiError.badRequest('Ma nay khong con luot cho ban', 'COUPON_PER_USER_LIMIT');
         }
@@ -201,8 +203,40 @@ async function createOrderTransaction({
           where: { couponId_userId: { couponId: coupon.id, userId } },
         });
 
+        if (existingUsage && existingUsage.usedCount >= coupon.usagePerUser) {
+          throw ApiError.badRequest('Ban da dung het luot cua ma nay', 'COUPON_PER_USER_LIMIT');
+        }
+
+        // [SECURITY: MULTI-ACCOUNT PHONE DEDUPLICATION DEFENSE]
+        // Chan truong hop tao nhieu tai khoan email khac nhau nhung giao ve cung 1 so dien thoai
+        const phone = shippingAddress?.phone ? String(shippingAddress.phone).trim() : null;
+        if (phone) {
+          const usedByPhoneCount = await tx.order.count({
+            where: {
+              couponCode: coupon.code,
+              status: { not: 'cancelled' },
+              shippingAddress: { contains: phone },
+            },
+          });
+          if (usedByPhoneCount >= coupon.usagePerUser) {
+            throw ApiError.badRequest(
+              'So dien thoai nhan hang nay da su dung het luot ma giam gia',
+              'COUPON_PER_PHONE_LIMIT'
+            );
+          }
+        }
+
+        // 2b. Tru tong luot — atomic: chi tru duoc khi usedCount van con duoi han muc
+        const couponResult = await tx.coupon.updateMany({
+          where: { id: coupon.id, usedCount: { lt: coupon.usageLimit } },
+          data: { usedCount: { increment: 1 } },
+        });
+        if (couponResult.count === 0) {
+          throw ApiError.badRequest('Ma giam gia da het luot su dung', 'COUPON_EXHAUSTED');
+        }
+
+        // 2c. Ghi nhan luot dung per-user — atomic
         if (existingUsage) {
-          // Da dung truoc do -> update CO DIEU KIEN, khong doc-roi-ghi
           const perUserResult = await tx.couponUsage.updateMany({
             where: {
               couponId: coupon.id,
@@ -215,7 +249,6 @@ async function createOrderTransaction({
             throw ApiError.badRequest('Ban da dung het luot cua ma nay', 'COUPON_PER_USER_LIMIT');
           }
         } else {
-          // Lan dau dung -> create; unique constraint chan 2 request dong thoi
           try {
             await tx.couponUsage.create({
               data: { couponId: coupon.id, userId, usedCount: 1 },

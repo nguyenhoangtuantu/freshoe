@@ -4,6 +4,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
+const helmet = require('helmet');
 
 const prisma = require('./config/db');
 const { generalLimiter, authLimiter, registerLimiter } = require('./middleware/rateLimiter');
@@ -55,6 +56,13 @@ validateEnv();
 
 const app = express();
 
+// Security headers (Helmet chong Clickjacking, MIME-sniffing, XSS...)
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+
 // [v3.1 FIX H] BAT BUOC khi deploy sau reverse proxy (Nginx/Render/Railway...)
 // Khong co dong nay thi rate-limit se dem nham IP cua proxy cho moi nguoi dung.
 app.set('trust proxy', 1);
@@ -103,7 +111,8 @@ app.get('/api/health', async (req, res) => {
 });
 
 // ---------- Routes ----------
-// auth KHONG qua verifyCsrf: login/register la noi CAP token moi, chua co cookie de doi chieu.
+// auth KHONG qua verifyCsrf toan bo vi login/register/send-otp la noi CAP token moi hoac public.
+// Route GHI du lieu nhay cam cua auth (PUT /api/auth/profile) da duoc bao ve boi verifyCsrf rieng trong authRoutes.js.
 app.use('/api/auth', authRoutes);
 
 // Route chi doc

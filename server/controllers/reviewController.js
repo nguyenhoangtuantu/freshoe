@@ -67,6 +67,35 @@ exports.create = asyncHandler(async (req, res) => {
     throw ApiError.notFound('Khong tim thay san pham', 'PRODUCT_NOT_FOUND');
   }
 
+  // [SECURITY: VERIFIED PURCHASE CHECK — CHONG DANH GIA AO & REVIEW BOMBING]
+  // Chi cho phep danh gia khi nguoi dung da tung mua va nhan hang thanh cong (status === 'delivered')
+  const deliveredOrder = await prisma.order.findFirst({
+    where: {
+      userId,
+      status: 'delivered',
+      items: {
+        some: {
+          productId,
+        },
+      },
+    },
+  });
+
+  if (!deliveredOrder) {
+    throw ApiError.forbidden(
+      'Ban chi co the danh gia san pham sau khi da mua va nhan hang thanh cong',
+      'PURCHASE_REQUIRED'
+    );
+  }
+
+  // Kiem tra da tung danh gia truoc do chua
+  const existingReview = await prisma.review.findUnique({
+    where: { userId_productId: { userId, productId } },
+  });
+  if (existingReview) {
+    throw ApiError.conflict('Ban da danh gia san pham nay roi', 'ALREADY_REVIEWED');
+  }
+
   // [v3.1 FIX I] Tao review + tinh lai rating trong CUNG transaction.
   // Neu 2 nguoi review cung luc, rating tong khong bi tinh sai.
   try {
