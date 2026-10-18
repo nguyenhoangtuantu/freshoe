@@ -1,13 +1,1106 @@
-// web/src/app/admin/page.tsx
-// Port từ client/src/views/AdminView.vue (guard requiresAuth + requiresAdmin)
+"use client";
+
+// web/src/app/admin/page.tsx — Admin Control Center
+// Bao gồm:
+// 1. Overview (Tổng quan KPI: Doanh thu, Đơn hàng, SP, Cảnh báo tồn kho + Đơn gần đây)
+// 2. Products (Thêm, Sửa tồn kho, Xoá/Ngừng bán sản phẩm)
+// 3. Categories (Thêm, Sửa, Xoá an toàn danh mục)
+// 4. Orders (Duyệt và cập nhật trạng thái đơn hàng)
+import { useCallback, useEffect, useState } from "react";
 import RequireAuth from "@/components/layout/RequireAuth";
+import api, { getApiErrorMessage } from "@/lib/api";
+import { formatPrice, formatDate } from "@/lib/format";
+import { toast } from "@/stores/useToastStore";
+import LoadingSpinner from "@/components/ui/LoadingSpinner";
+import OrderStatusBadge from "@/components/order/OrderStatusBadge";
+
+type AdminTab = "overview" | "products" | "categories" | "orders";
+
+interface DashboardData {
+  totalRevenue: number;
+  totalOrders: number;
+  totalProducts: number;
+  totalUsers: number;
+  lowStockVariants: number;
+  ordersByStatus: Record<string, number>;
+  recentOrders: Array<{
+    id: number;
+    orderNumber: string;
+    status: string;
+    total: number;
+    createdAt: string;
+    itemCount: number;
+    user?: { id: string; name?: string; email: string };
+  }>;
+}
+
+interface CategoryItem {
+  id: number;
+  name: string;
+  slug: string;
+  description?: string | null;
+  sortOrder: number;
+  _count?: { products: number };
+}
+
+interface ProductItem {
+  id: number;
+  title: string;
+  handle: string;
+  price: number | string;
+  compareAtPrice?: number | string | null;
+  gender: string;
+  isActive: boolean;
+  category?: { id: number; name: string } | null;
+  images?: Array<{ url: string }>;
+  variants?: Array<{ id: number; size: string; stock: number }>;
+}
+
+interface OrderItemAdmin {
+  id: number;
+  orderNumber: string;
+  status: string;
+  total: number;
+  subtotal: number;
+  shippingFee: number;
+  discount: number;
+  createdAt: string;
+  itemCount: number;
+  paymentMethod: string;
+  shippingAddress: string | { name?: string; phone?: string; street?: string; city?: string };
+  user?: { id: string; name?: string; email: string };
+  items?: Array<{
+    id: number;
+    productTitle: string;
+    productImage?: string;
+    size: string;
+    quantity: number;
+    price: number | string;
+  }>;
+}
 
 export default function AdminPage() {
+  const [activeTab, setActiveTab] = useState<AdminTab>("overview");
+  const [loading, setLoading] = useState(true);
+
+  // Data states
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [orders, setOrders] = useState<OrderItemAdmin[]>([]);
+
+  // Filter & Search states
+  const [productSearch, setProductSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+
+  // Form Modals / Expand states
+  const [showAddProduct, setShowAddProduct] = useState(false);
+  const [newProduct, setNewProduct] = useState({
+    title: "",
+    price: "",
+    compareAtPrice: "",
+    gender: "mens",
+    categoryId: "",
+    imageUrl: "",
+    description: "",
+    sizes: "7,8,9,10,11",
+    stockPerSize: "10",
+  });
+  const [savingProduct, setSavingProduct] = useState(false);
+
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [categoryForm, setCategoryForm] = useState({ id: 0, name: "", description: "", sortOrder: 0 });
+  const [savingCategory, setSavingCategory] = useState(false);
+
+  // Quick stock edit
+  const [stockEditProduct, setStockEditProduct] = useState<ProductItem | null>(null);
+  const [stockInputs, setStockInputs] = useState<Record<string, number>>({});
+  const [savingStock, setSavingStock] = useState(false);
+
+  // Load Overview Data
+  const loadDashboard = useCallback(async () => {
+    try {
+      const { data } = await api.get("/admin/dashboard");
+      setDashboard(data);
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Could not load dashboard data"));
+    }
+  }, []);
+
+  // Load Products
+  const loadProducts = useCallback(async () => {
+    try {
+      const { data } = await api.get("/admin/products", { params: { limit: 100 } });
+      setProducts(data.products || []);
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Could not load products"));
+    }
+  }, []);
+
+  // Load Categories
+  const loadCategories = useCallback(async () => {
+    try {
+      const { data } = await api.get("/admin/categories");
+      setCategories(data.categories || []);
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Could not load categories"));
+    }
+  }, []);
+
+  // Load Orders
+  const loadOrders = useCallback(async () => {
+    try {
+      const { data } = await api.get("/admin/orders", { params: { limit: 100 } });
+      setOrders(data.orders || []);
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Could not load orders"));
+    }
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    async function init() {
+      setLoading(true);
+      await Promise.all([loadDashboard(), loadCategories()]);
+      setLoading(false);
+    }
+    init();
+  }, [loadDashboard, loadCategories]);
+
+  // Tab change load
+  useEffect(() => {
+    if (activeTab === "products" && products.length === 0) loadProducts();
+    if (activeTab === "categories") loadCategories();
+    if (activeTab === "orders" && orders.length === 0) loadOrders();
+    if (activeTab === "overview") loadDashboard();
+  }, [activeTab, loadProducts, loadCategories, loadOrders, loadDashboard, products.length, orders.length]);
+
+  // ================= ACTION HANDLERS =================
+
+  // 1. Update Order Status
+  async function handleUpdateOrderStatus(orderId: number, nextStatus: string) {
+    try {
+      const { data } = await api.put(`/admin/orders/${orderId}/status`, { status: nextStatus });
+      toast.success(`Order status updated to ${nextStatus}.`);
+
+      // Refresh local state
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, status: data.order?.status || nextStatus } : o)));
+      if (dashboard) {
+        setDashboard((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            recentOrders: prev.recentOrders.map((o) =>
+              o.id === orderId ? { ...o, status: nextStatus } : o,
+            ),
+          };
+        });
+      }
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Cannot update order status"));
+    }
+  }
+
+  // 2. Create Product
+  async function handleCreateProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newProduct.title.trim() || !newProduct.price) {
+      toast.error("Please enter a title and price");
+      return;
+    }
+
+    setSavingProduct(true);
+    try {
+      const sizeList = newProduct.sizes.split(",").map((s) => s.trim()).filter(Boolean);
+      const stockVal = Number(newProduct.stockPerSize) || 0;
+      const variants = sizeList.map((size) => ({ size, stock: stockVal }));
+
+      const payload = {
+        title: newProduct.title.trim(),
+        price: parseFloat(newProduct.price),
+        compareAtPrice: newProduct.compareAtPrice ? parseFloat(newProduct.compareAtPrice) : null,
+        gender: newProduct.gender,
+        categoryId: newProduct.categoryId ? parseInt(newProduct.categoryId, 10) : null,
+        description: newProduct.description.trim() || null,
+        imageUrls: newProduct.imageUrl.trim() ? [newProduct.imageUrl.trim()] : [],
+        variants,
+      };
+
+      await api.post("/admin/products", payload);
+      toast.success("Product created successfully!");
+      setShowAddProduct(false);
+      setNewProduct({
+        title: "",
+        price: "",
+        compareAtPrice: "",
+        gender: "mens",
+        categoryId: "",
+        imageUrl: "",
+        description: "",
+        sizes: "7,8,9,10,11",
+        stockPerSize: "10",
+      });
+      await loadProducts();
+      await loadDashboard();
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Could not create product"));
+    } finally {
+      setSavingProduct(false);
+    }
+  }
+
+  // 3. Delete Product (Soft delete)
+  async function handleDeleteProduct(p: ProductItem) {
+    if (!window.confirm(`Are you sure you want to discontinue / archive "${p.title}"?`)) return;
+    try {
+      await api.delete(`/admin/products/${p.id}`);
+      toast.success(`"${p.title}" has been discontinued.`);
+      setProducts((prev) => prev.map((item) => (item.id === p.id ? { ...item, isActive: false } : item)));
+      await loadDashboard();
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Failed to delete product"));
+    }
+  }
+
+  // 4. Quick Stock Save
+  async function handleSaveStock() {
+    if (!stockEditProduct) return;
+    setSavingStock(true);
+    try {
+      const variants = Object.entries(stockInputs).map(([size, stock]) => ({
+        size,
+        stock: Number(stock) || 0,
+      }));
+      await api.put(`/admin/products/${stockEditProduct.id}/stock`, { variants });
+      toast.success("Inventory stock updated.");
+      setStockEditProduct(null);
+      await loadProducts();
+      await loadDashboard();
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Failed to update stock"));
+    } finally {
+      setSavingStock(false);
+    }
+  }
+
+  // 5. Create or Update Category
+  async function handleSaveCategory(e: React.FormEvent) {
+    e.preventDefault();
+    if (!categoryForm.name.trim()) {
+      toast.error("Category name is required");
+      return;
+    }
+
+    setSavingCategory(true);
+    try {
+      if (categoryForm.id > 0) {
+        await api.put(`/admin/categories/${categoryForm.id}`, {
+          name: categoryForm.name.trim(),
+          description: categoryForm.description.trim() || null,
+          sortOrder: Number(categoryForm.sortOrder) || 0,
+        });
+        toast.success("Category updated.");
+      } else {
+        await api.post("/admin/categories", {
+          name: categoryForm.name.trim(),
+          description: categoryForm.description.trim() || null,
+          sortOrder: Number(categoryForm.sortOrder) || 0,
+        });
+        toast.success("Category created.");
+      }
+      setShowAddCategory(false);
+      setCategoryForm({ id: 0, name: "", description: "", sortOrder: 0 });
+      await loadCategories();
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Failed to save category"));
+    } finally {
+      setSavingCategory(false);
+    }
+  }
+
+  // 6. Delete Category
+  async function handleDeleteCategory(c: CategoryItem) {
+    if (!window.confirm(`Delete category "${c.name}"? Products in this category will become unassigned safely.`)) return;
+    try {
+      await api.delete(`/admin/categories/${c.id}`);
+      toast.success(`Category "${c.name}" deleted.`);
+      setCategories((prev) => prev.filter((item) => item.id !== c.id));
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, "Failed to delete category"));
+    }
+  }
+
   return (
     <RequireAuth requireAdmin>
-      <div className="page mx-auto max-w-7xl pb-12">
-        <h1 className="mb-4 font-serif text-3xl">Admin Dashboard</h1>
-        <p className="text-charcoal">Admin panel — coming soon</p>
+      <div className="page mx-auto max-w-7xl pb-16">
+        {/* Header */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="font-mono text-xs uppercase tracking-widest text-light-charcoal">
+              Administration
+            </p>
+            <h1 className="font-serif text-2xl md:text-3xl text-black">Control Center</h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center rounded-full bg-green/10 px-3 py-1 text-xs font-medium text-green">
+              ● Admin Online
+            </span>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="mb-8 flex flex-wrap gap-2 border-b border-stroke pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab("overview")}
+            className={`rounded-lg px-4 py-2 text-xs font-mono uppercase tracking-wider transition-colors ${
+              activeTab === "overview"
+                ? "bg-black text-white"
+                : "bg-white text-light-charcoal border border-stroke hover:text-black"
+            }`}
+          >
+            📊 Overview
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("products")}
+            className={`rounded-lg px-4 py-2 text-xs font-mono uppercase tracking-wider transition-colors ${
+              activeTab === "products"
+                ? "bg-black text-white"
+                : "bg-white text-light-charcoal border border-stroke hover:text-black"
+            }`}
+          >
+            👟 Products ({dashboard?.totalProducts ?? products.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("categories")}
+            className={`rounded-lg px-4 py-2 text-xs font-mono uppercase tracking-wider transition-colors ${
+              activeTab === "categories"
+                ? "bg-black text-white"
+                : "bg-white text-light-charcoal border border-stroke hover:text-black"
+            }`}
+          >
+            📁 Categories ({categories.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("orders")}
+            className={`rounded-lg px-4 py-2 text-xs font-mono uppercase tracking-wider transition-colors ${
+              activeTab === "orders"
+                ? "bg-black text-white"
+                : "bg-white text-light-charcoal border border-stroke hover:text-black"
+            }`}
+          >
+            📦 Orders ({dashboard?.totalOrders ?? orders.length})
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="py-20 text-center">
+            <LoadingSpinner />
+          </div>
+        ) : (
+          <>
+            {/* ================= TAB 1: OVERVIEW ================= */}
+            {activeTab === "overview" && dashboard && (
+              <div className="grid gap-6">
+                {/* 4 Metric KPI Cards */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-[var(--radius)] bg-white p-5 border border-stroke shadow-sm">
+                    <p className="font-mono text-xs uppercase tracking-wider text-light-charcoal mb-1">
+                      Total Revenue
+                    </p>
+                    <p className="font-serif text-2xl font-bold text-black">
+                      {formatPrice(dashboard.totalRevenue)}
+                    </p>
+                    <p className="mt-1 text-[11px] text-light-charcoal">
+                      Excludes cancelled orders
+                    </p>
+                  </div>
+
+                  <div className="rounded-[var(--radius)] bg-white p-5 border border-stroke shadow-sm">
+                    <p className="font-mono text-xs uppercase tracking-wider text-light-charcoal mb-1">
+                      Total Orders
+                    </p>
+                    <p className="font-serif text-2xl font-bold text-black">
+                      {dashboard.totalOrders}
+                    </p>
+                    <p className="mt-1 text-[11px] text-light-charcoal">
+                      All time store orders
+                    </p>
+                  </div>
+
+                  <div className="rounded-[var(--radius)] bg-white p-5 border border-stroke shadow-sm">
+                    <p className="font-mono text-xs uppercase tracking-wider text-light-charcoal mb-1">
+                      Active Products
+                    </p>
+                    <p className="font-serif text-2xl font-bold text-black">
+                      {dashboard.totalProducts}
+                    </p>
+                    <p className="mt-1 text-[11px] text-light-charcoal">
+                      Currently available in store
+                    </p>
+                  </div>
+
+                  <div
+                    className={`rounded-[var(--radius)] p-5 border shadow-sm ${
+                      dashboard.lowStockVariants > 0
+                        ? "bg-red/5 border-red/30 text-red"
+                        : "bg-white border-stroke text-black"
+                    }`}
+                  >
+                    <p className="font-mono text-xs uppercase tracking-wider mb-1 opacity-80">
+                      Low Stock Alerts
+                    </p>
+                    <p className="font-serif text-2xl font-bold">
+                      {dashboard.lowStockVariants} variants
+                    </p>
+                    <p className="mt-1 text-[11px] opacity-80">
+                      Remaining stock ≤ 5 pairs
+                    </p>
+                  </div>
+                </div>
+
+                {/* Status Funnel */}
+                <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm">
+                  <h2 className="mb-4 font-mono text-xs uppercase tracking-widest text-light-charcoal">
+                    Order Status Breakdown
+                  </h2>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-center">
+                    <div className="rounded-xl bg-yellow-50 p-3 border border-yellow-200">
+                      <p className="text-xs text-yellow-700 font-medium">Pending</p>
+                      <p className="text-lg font-bold text-yellow-800">
+                        {dashboard.ordersByStatus.pending || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-blue-50 p-3 border border-blue-200">
+                      <p className="text-xs text-blue-700 font-medium">Confirmed</p>
+                      <p className="text-lg font-bold text-blue-800">
+                        {dashboard.ordersByStatus.confirmed || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-purple-50 p-3 border border-purple-200">
+                      <p className="text-xs text-purple-700 font-medium">Shipping</p>
+                      <p className="text-lg font-bold text-purple-800">
+                        {dashboard.ordersByStatus.shipping || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-green-50 p-3 border border-green-200">
+                      <p className="text-xs text-green-700 font-medium">Delivered</p>
+                      <p className="text-lg font-bold text-green-800">
+                        {dashboard.ordersByStatus.delivered || 0}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-gray-50 p-3 border border-gray-200">
+                      <p className="text-xs text-gray-600 font-medium">Cancelled</p>
+                      <p className="text-lg font-bold text-gray-800">
+                        {dashboard.ordersByStatus.cancelled || 0}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Recent Orders with 1-click status change */}
+                <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm">
+                  <div className="mb-4 flex items-center justify-between">
+                    <h2 className="font-mono text-xs uppercase tracking-widest text-light-charcoal">
+                      Recent Orders
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("orders")}
+                      className="text-xs text-light-charcoal underline hover:text-black"
+                    >
+                      View all orders →
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="border-b border-stroke text-light-charcoal font-mono uppercase">
+                        <tr>
+                          <th className="pb-3">Order #</th>
+                          <th className="pb-3">Customer</th>
+                          <th className="pb-3">Date</th>
+                          <th className="pb-3">Total</th>
+                          <th className="pb-3">Current Status</th>
+                          <th className="pb-3 text-right">Quick Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stroke">
+                        {dashboard.recentOrders.map((ord) => (
+                          <tr key={ord.id} className="hover:bg-natural-white-25">
+                            <td className="py-3 font-semibold uppercase">{ord.orderNumber}</td>
+                            <td className="py-3">
+                              {ord.user?.name || ord.user?.email || "Guest Customer"}
+                            </td>
+                            <td className="py-3 text-light-charcoal">{formatDate(ord.createdAt)}</td>
+                            <td className="py-3 font-medium">{formatPrice(ord.total)}</td>
+                            <td className="py-3">
+                              <OrderStatusBadge status={ord.status} />
+                            </td>
+                            <td className="py-3 text-right">
+                              {ord.status === "pending" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateOrderStatus(ord.id, "confirmed")}
+                                  className="rounded bg-black px-2.5 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
+                                >
+                                  Confirm
+                                </button>
+                              )}
+                              {ord.status === "confirmed" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateOrderStatus(ord.id, "shipping")}
+                                  className="rounded bg-black px-2.5 py-1 text-[11px] font-medium text-white hover:bg-neutral-800"
+                                >
+                                  Ship Order
+                                </button>
+                              )}
+                              {ord.status === "shipping" && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateOrderStatus(ord.id, "delivered")}
+                                  className="rounded bg-green px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90"
+                                >
+                                  Mark Delivered
+                                </button>
+                              )}
+                              {(ord.status === "delivered" || ord.status === "cancelled") && (
+                                <span className="text-[11px] text-light-charcoal">Complete</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ================= TAB 2: PRODUCTS ================= */}
+            {activeTab === "products" && (
+              <div className="grid gap-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="relative w-full max-w-sm">
+                    <input
+                      type="text"
+                      placeholder="Search shoes by title..."
+                      value={productSearch}
+                      onChange={(e) => setProductSearch(e.target.value)}
+                      className="field text-xs py-2"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddProduct(true)}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    + Add New Product
+                  </button>
+                </div>
+
+                {/* Add Product Form Modal */}
+                {showAddProduct && (
+                  <form
+                    onSubmit={handleCreateProduct}
+                    className="rounded-[var(--radius)] bg-white p-6 border-2 border-black shadow-md grid gap-4"
+                  >
+                    <div className="flex items-center justify-between border-b border-stroke pb-3">
+                      <h2 className="font-serif text-lg font-bold">Add New Shoe Product</h2>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddProduct(false)}
+                        className="text-xs text-light-charcoal hover:text-black font-bold"
+                      >
+                        ✕ Close
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold mb-1">Product Title *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Men's Tree Dasher 2 - Pure White"
+                          value={newProduct.title}
+                          onChange={(e) => setNewProduct({ ...newProduct, title: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Price ($) *</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          placeholder="120.00"
+                          value={newProduct.price}
+                          onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Compare At Price ($)</label>
+                        <input
+                          type="number"
+                          step="0.01"
+                          placeholder="Original price if on sale"
+                          value={newProduct.compareAtPrice}
+                          onChange={(e) => setNewProduct({ ...newProduct, compareAtPrice: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Gender</label>
+                        <select
+                          value={newProduct.gender}
+                          onChange={(e) => setNewProduct({ ...newProduct, gender: e.target.value })}
+                          className="field"
+                        >
+                          <option value="mens">Men&apos;s</option>
+                          <option value="womens">Women&apos;s</option>
+                          <option value="unisex">Unisex</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Category</label>
+                        <select
+                          value={newProduct.categoryId}
+                          onChange={(e) => setNewProduct({ ...newProduct, categoryId: e.target.value })}
+                          className="field"
+                        >
+                          <option value="">-- No Category --</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold mb-1">Product Image URL</label>
+                        <input
+                          type="url"
+                          placeholder="https://..."
+                          value={newProduct.imageUrl}
+                          onChange={(e) => setNewProduct({ ...newProduct, imageUrl: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Available Sizes (comma separated)</label>
+                        <input
+                          type="text"
+                          value={newProduct.sizes}
+                          onChange={(e) => setNewProduct({ ...newProduct, sizes: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Initial Stock per Size</label>
+                        <input
+                          type="number"
+                          value={newProduct.stockPerSize}
+                          onChange={(e) => setNewProduct({ ...newProduct, stockPerSize: e.target.value })}
+                          className="field"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-3 pt-3 border-t border-stroke">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddProduct(false)}
+                        className="btn btn-outline-black btn-sm"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingProduct}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        {savingProduct ? "Creating…" : "Save Product"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Quick Stock Edit Modal */}
+                {stockEditProduct && (
+                  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                    <div className="w-full max-w-md rounded-[var(--radius)] bg-white p-6 shadow-xl">
+                      <h2 className="mb-2 font-serif text-lg font-bold">
+                        Update Stock: {stockEditProduct.title}
+                      </h2>
+                      <p className="mb-4 text-xs text-light-charcoal">
+                        Adjust remaining inventory for each size variant:
+                      </p>
+                      <div className="grid grid-cols-2 gap-3 max-h-60 overflow-y-auto mb-4">
+                        {Object.entries(stockInputs).map(([size, stock]) => (
+                          <div key={size} className="flex items-center justify-between border rounded-lg p-2">
+                            <span className="text-xs font-semibold">Size {size}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              value={stock}
+                              onChange={(e) =>
+                                setStockInputs({
+                                  ...stockInputs,
+                                  [size]: parseInt(e.target.value, 10) || 0,
+                                })
+                              }
+                              className="w-16 rounded border px-2 py-1 text-xs text-right"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setStockEditProduct(null)}
+                          className="btn btn-outline-black btn-sm"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingStock}
+                          onClick={handleSaveStock}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          {savingStock ? "Saving…" : "Save Inventory"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Products Table */}
+                <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-stroke text-light-charcoal font-mono uppercase">
+                      <tr>
+                        <th className="pb-3">Image</th>
+                        <th className="pb-3">Title</th>
+                        <th className="pb-3">Category</th>
+                        <th className="pb-3">Gender</th>
+                        <th className="pb-3">Price</th>
+                        <th className="pb-3">Inventory</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stroke">
+                      {products
+                        .filter((p) => p.title.toLowerCase().includes(productSearch.toLowerCase()))
+                        .map((p) => {
+                          const totalStock = (p.variants || []).reduce((acc, v) => acc + v.stock, 0);
+                          return (
+                            <tr key={p.id} className="hover:bg-natural-white-25">
+                              <td className="py-3">
+                                <div className="size-10 overflow-hidden rounded-lg bg-natural-white-25 border border-stroke">
+                                  {p.images?.[0]?.url ? (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img
+                                      src={p.images[0].url}
+                                      alt={p.title}
+                                      className="size-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="size-full flex items-center justify-center text-[10px] text-light-charcoal">
+                                      N/A
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-3 font-semibold max-w-xs truncate">{p.title}</td>
+                              <td className="py-3 text-light-charcoal">{p.category?.name || "None"}</td>
+                              <td className="py-3 capitalize text-light-charcoal">{p.gender}</td>
+                              <td className="py-3 font-medium">{formatPrice(p.price)}</td>
+                              <td className="py-3">
+                                <span
+                                  className={`font-semibold ${
+                                    totalStock <= 5 ? "text-red" : "text-black"
+                                  }`}
+                                >
+                                  {totalStock} in stock
+                                </span>
+                              </td>
+                              <td className="py-3">
+                                {p.isActive ? (
+                                  <span className="text-[11px] font-medium text-green">● Active</span>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-light-charcoal">
+                                    Discontinued
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 text-right space-x-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setStockEditProduct(p);
+                                    const initialMap: Record<string, number> = {};
+                                    (p.variants || []).forEach((v) => {
+                                      initialMap[v.size] = v.stock;
+                                    });
+                                    setStockInputs(initialMap);
+                                  }}
+                                  className="underline text-light-charcoal hover:text-black font-medium"
+                                >
+                                  Stock
+                                </button>
+                                {p.isActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteProduct(p)}
+                                    className="underline text-red hover:text-red/80 font-medium"
+                                  >
+                                    Archive
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* ================= TAB 3: CATEGORIES ================= */}
+            {activeTab === "categories" && (
+              <div className="grid gap-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h2 className="font-serif text-xl font-bold">Categories Management</h2>
+                    <p className="text-xs text-light-charcoal">
+                      Organize your shoes into searchable collections
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoryForm({ id: 0, name: "", description: "", sortOrder: 0 });
+                      setShowAddCategory(true);
+                    }}
+                    className="btn btn-secondary btn-sm"
+                  >
+                    + Add New Category
+                  </button>
+                </div>
+
+                {/* Add / Edit Category Modal Form */}
+                {showAddCategory && (
+                  <form
+                    onSubmit={handleSaveCategory}
+                    className="rounded-[var(--radius)] bg-white p-6 border-2 border-black shadow-md grid gap-4 max-w-lg"
+                  >
+                    <div className="flex items-center justify-between border-b border-stroke pb-3">
+                      <h2 className="font-serif text-lg font-bold">
+                        {categoryForm.id > 0 ? "Edit Category" : "New Category"}
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddCategory(false)}
+                        className="text-xs text-light-charcoal hover:text-black font-bold"
+                      >
+                        ✕
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Category Name *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Running Shoes"
+                        value={categoryForm.name}
+                        onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value })}
+                        className="field"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Description (optional)</label>
+                      <input
+                        type="text"
+                        placeholder="Short description"
+                        value={categoryForm.description}
+                        onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })}
+                        className="field"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Sort Order (number)</label>
+                      <input
+                        type="number"
+                        value={categoryForm.sortOrder}
+                        onChange={(e) => setCategoryForm({ ...categoryForm, sortOrder: parseInt(e.target.value, 10) || 0 })}
+                        className="field"
+                      />
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddCategory(false)}
+                        className="btn btn-outline-black btn-sm"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={savingCategory}
+                        className="btn btn-secondary btn-sm"
+                      >
+                        {savingCategory ? "Saving…" : "Save Category"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {/* Categories Table */}
+                <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-stroke text-light-charcoal font-mono uppercase">
+                      <tr>
+                        <th className="pb-3">Name</th>
+                        <th className="pb-3">SEO Slug</th>
+                        <th className="pb-3">Description</th>
+                        <th className="pb-3">Products Count</th>
+                        <th className="pb-3">Sort Order</th>
+                        <th className="pb-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stroke">
+                      {categories.map((c) => (
+                        <tr key={c.id} className="hover:bg-natural-white-25">
+                          <td className="py-3 font-semibold">{c.name}</td>
+                          <td className="py-3 font-mono text-[11px] text-light-charcoal">{c.slug}</td>
+                          <td className="py-3 text-light-charcoal truncate max-w-xs">{c.description || "—"}</td>
+                          <td className="py-3 font-semibold">{c._count?.products || 0} shoes</td>
+                          <td className="py-3 font-mono">{c.sortOrder}</td>
+                          <td className="py-3 text-right space-x-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCategoryForm({
+                                  id: c.id,
+                                  name: c.name,
+                                  description: c.description || "",
+                                  sortOrder: c.sortOrder || 0,
+                                });
+                                setShowAddCategory(true);
+                              }}
+                              className="underline text-light-charcoal hover:text-black font-medium"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCategory(c)}
+                              className="underline text-red hover:text-red/80 font-medium"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* ================= TAB 4: ORDERS ================= */}
+            {activeTab === "orders" && (
+              <div className="grid gap-6">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono text-light-charcoal uppercase">Filter:</span>
+                    <select
+                      value={orderStatusFilter}
+                      onChange={(e) => setOrderStatusFilter(e.target.value)}
+                      className="field py-1.5 text-xs w-40"
+                    >
+                      <option value="all">All Statuses</option>
+                      <option value="pending">Pending</option>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="shipping">Shipping</option>
+                      <option value="delivered">Delivered</option>
+                      <option value="cancelled">Cancelled</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-stroke text-light-charcoal font-mono uppercase">
+                      <tr>
+                        <th className="pb-3">Order Number</th>
+                        <th className="pb-3">Customer</th>
+                        <th className="pb-3">Date</th>
+                        <th className="pb-3">Total Amount</th>
+                        <th className="pb-3">Payment</th>
+                        <th className="pb-3">Status</th>
+                        <th className="pb-3 text-right">Update Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stroke">
+                      {orders
+                        .filter((o) => orderStatusFilter === "all" || o.status === orderStatusFilter)
+                        .map((o) => (
+                          <tr key={o.id} className="hover:bg-natural-white-25">
+                            <td className="py-3 font-semibold uppercase">{o.orderNumber}</td>
+                            <td className="py-3">
+                              {o.user?.name || o.user?.email || "Guest"}
+                            </td>
+                            <td className="py-3 text-light-charcoal">{formatDate(o.createdAt)}</td>
+                            <td className="py-3 font-medium">{formatPrice(o.total)}</td>
+                            <td className="py-3 uppercase text-[11px] text-light-charcoal">
+                              {o.paymentMethod}
+                            </td>
+                            <td className="py-3">
+                              <OrderStatusBadge status={o.status} />
+                            </td>
+                            <td className="py-3 text-right">
+                              <select
+                                value={o.status}
+                                onChange={(e) => handleUpdateOrderStatus(o.id, e.target.value)}
+                                className="rounded border border-stroke px-2 py-1 text-xs font-medium cursor-pointer"
+                              >
+                                <option value="pending">pending</option>
+                                <option value="confirmed">confirmed</option>
+                                <option value="shipping">shipping</option>
+                                <option value="delivered">delivered</option>
+                                <option value="cancelled">cancelled</option>
+                              </select>
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
       </div>
     </RequireAuth>
   );

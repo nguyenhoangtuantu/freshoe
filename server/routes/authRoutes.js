@@ -27,10 +27,31 @@ router.post(
   otpLimiter,
   [
     body('email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
-    body('purpose').optional().isIn(['guest_upgrade', 'registration', 'register']),
+    body('purpose').optional().isIn(['guest_upgrade', 'registration', 'register', 'reset_password']),
   ],
   validate,
   c.sendOtp
+);
+
+router.post(
+  '/forgot-password',
+  otpLimiter,
+  [
+    body('email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
+  ],
+  validate,
+  c.forgotPassword
+);
+
+router.post(
+  '/reset-password',
+  [
+    body('email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
+    body('otp').isLength({ min: 6, max: 6 }).withMessage('Ma OTP phai co 6 chu so'),
+    body('newPassword').isLength({ min: 6, max: 72 }).withMessage('Mat khau toi thieu 6 ky tu'),
+  ],
+  validate,
+  c.resetPassword
 );
 
 router.post(

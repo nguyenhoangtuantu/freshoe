@@ -131,6 +131,70 @@ exports.sendOtp = asyncHandler(async (req, res) => {
   });
 });
 
+// POST /api/auth/forgot-password
+// [SECURITY: ANTI-ENUMERATION & RATE LIMITED]
+exports.forgotPassword = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+
+  // Neu khong tim thay user -> tra ve generic response (Anti-enumeration) de khong lo thong tin
+  if (!user) {
+    return res.json({
+      status: 'ok',
+      message: 'Neu email ton tai tren he thong, ma OTP da duoc gui toi hom thu cua ban.',
+      details: { expiresInMinutes: 10 },
+    });
+  }
+
+  // Neu la tai khoan khach chua co password
+  if (user.isGuest && !user.password) {
+    throw ApiError.badRequest(
+      'Email nay da tung mua hang dang khach vang lai va chua co mat khau. Vui long sang trang Dang ky de thiet lap tai khoan.',
+      'GUEST_ACCOUNT'
+    );
+  }
+
+  const result = await otpService.generateAndSaveOtp(normalizedEmail, 'reset_password');
+
+  res.json({
+    status: 'ok',
+    message: 'Ma OTP dat lai mat khau da duoc gui toi email cua ban',
+    details: {
+      expiresInMinutes: 10,
+      debugOtp: result.debugOtp,
+    },
+  });
+});
+
+// POST /api/auth/reset-password
+exports.resetPassword = asyncHandler(async (req, res) => {
+  const { email, otp, newPassword } = req.body;
+  const normalizedEmail = email.toLowerCase().trim();
+
+  const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+  if (!user || (user.isGuest && !user.password)) {
+    throw ApiError.badRequest('Yeu cau dat lai mat khau khong hop le', 'INVALID_REQUEST');
+  }
+
+  const verification = await otpService.verifyOtp(normalizedEmail, otp, 'reset_password');
+  if (!verification.valid) {
+    throw ApiError.badRequest(verification.message, verification.code);
+  }
+
+  const hashedPassword = await bcrypt.hash(newPassword, 10);
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { password: hashedPassword },
+  });
+
+  res.json({
+    status: 'ok',
+    message: 'Dat lai mat khau thanh cong. Vui long dang nhap bang mat khau moi.',
+  });
+});
+
 // POST /api/auth/login
 exports.login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;

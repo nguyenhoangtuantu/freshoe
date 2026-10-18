@@ -35,7 +35,14 @@ async function sendOtpEmail(toEmail, otp, purpose = 'registration') {
   const senderName = process.env.SMTP_FROM_NAME || brandName;
   const senderEmail = (process.env.SMTP_USER || 'no-reply@freshoe.com').replace(/["']/g, '').trim();
 
-  const subject = `[${brandName}] Mã xác nhận tài khoản của bạn: ${otp}`;
+  const isReset = purpose === 'reset_password';
+  const subject = isReset
+    ? `[${brandName}] Mã xác nhận đặt lại mật khẩu: ${otp}`
+    : `[${brandName}] Mã xác nhận tài khoản của bạn: ${otp}`;
+  const badgeText = isReset ? 'Đặt lại mật khẩu' : 'Xác minh bảo mật';
+  const introText = isReset
+    ? `Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản liên kết với email <strong>${toEmail}</strong> tại <strong>${brandName}</strong>.`
+    : `Bạn vừa yêu cầu liên kết và kích hoạt tài khoản chính thức cho email <strong>${toEmail}</strong> tại <strong>${brandName}</strong>.`;
 
   const html = `
     <!DOCTYPE html>
@@ -65,11 +72,11 @@ async function sendOtpEmail(toEmail, otp, purpose = 'registration') {
         </div>
         <div class="body">
           <div style="text-align: center;">
-            <span class="badge">Xác minh bảo mật</span>
+            <span class="badge">${badgeText}</span>
           </div>
           <p class="text">
             Xin chào,<br>
-            Bạn vừa yêu cầu liên kết và kích hoạt tài khoản chính thức cho email <strong>${toEmail}</strong> tại <strong>${brandName}</strong>.
+            ${introText}
           </p>
           <div class="otp-container">
             <div class="otp-box">${otp}</div>

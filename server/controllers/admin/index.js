@@ -8,6 +8,7 @@ const product = require('./productAdminController');
 const order = require('./orderAdminController');
 const user = require('./userAdminController');
 const coupon = require('./couponAdminController');
+const category = require('./categoryAdminController');
 
 module.exports = {
   // -------- Dashboard --------
@@ -20,6 +21,12 @@ module.exports = {
   updateProduct: product.updateProduct,
   deleteProduct: product.deleteProduct,
   updateStock: product.updateStock,
+
+  // -------- Categories --------
+  listCategories: category.listCategories,
+  createCategory: category.createCategory,
+  updateCategory: category.updateCategory,
+  deleteCategory: category.deleteCategory,
 
   // -------- Orders --------
   listOrders: order.listOrders,

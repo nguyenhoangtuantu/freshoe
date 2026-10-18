@@ -1,56 +1,29 @@
 "use client";
 
 // web/src/components/layout/AppFooter.tsx
-// Port từ client/src/components/layout/AppFooter.vue
-//
-// allbirds' footer: nền #212121 đặc, heading cột dạng mono uppercase,
-// link 12px trên grid gap 12px, và input newsletter dạng pill với nút submit
-// nằm gọn trong mép phải. Các cột thu thành accordion +/- dưới md.
+// Smart Context-Aware Footer cho FreshShoe
+// Tích hợp:
+// 1. Tầng giá trị cam kết & niềm tin (Free Shipping, 30-Day Returns, Eco Materials)
+// 2. Newsletter kích cầu tặng mã giảm giá 10%
+// 3. Cột ACCOUNT tự động đồng bộ theo trạng thái Đăng nhập (Auth-Aware)
+// 4. Chuẩn hoá liên kết mailto, routing, payment trust badges
 import { useState } from "react";
 import Link from "next/link";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "@/stores/useToastStore";
 
-const MENUS = [
-  {
-    key: "help",
-    title: "Help",
-    links: [
-      { label: "help@freshshoe.com", href: "/order-lookup" },
-      { label: "FAQ/Contact Us", href: "/order-lookup" },
-      { label: "Returns/Exchanges", href: "/order-lookup" },
-      { label: "Order Lookup", href: "/order-lookup" },
-    ],
-  },
-  {
-    key: "shop",
-    title: "Shop",
-    links: [
-      { label: "Men's Shoes", href: "/collection/mens" },
-      { label: "Women's Shoes", href: "/collection/womens" },
-      { label: "New Arrivals", href: "/collection" },
-      { label: "Shop All", href: "/collection" },
-    ],
-  },
-  {
-    key: "about",
-    title: "About",
-    links: [
-      { label: "Our Story", href: "/" },
-      { label: "Sustainability", href: "/" },
-      { label: "Materials", href: "/" },
-      { label: "Carbon Footprint", href: "/" },
-    ],
-  },
-  {
-    key: "account",
-    title: "Account",
-    links: [
-      { label: "Sign In", href: "/login" },
-      { label: "Create Account", href: "/register" },
-      { label: "My Orders", href: "/orders" },
-      { label: "Profile", href: "/profile" },
-    ],
-  },
+const SHOP_LINKS = [
+  { label: "Men's Shoes", href: "/collection/mens" },
+  { label: "Women's Shoes", href: "/collection/womens" },
+  { label: "New Arrivals", href: "/collection" },
+  { label: "All Collections", href: "/collection" },
+];
+
+const ABOUT_LINKS = [
+  { label: "Our Story", href: "/" },
+  { label: "Sustainability", href: "/" },
+  { label: "Materials & Craft", href: "/" },
+  { label: "Carbon Footprint Label", href: "/" },
 ];
 
 const SOCIALS = [
@@ -69,74 +42,145 @@ const SOCIALS = [
 ];
 
 export default function AppFooter() {
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+
   const [email, setEmail] = useState("");
   const [openMenu, setOpenMenu] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
 
-  function subscribe(e: React.FormEvent) {
+  function handleSubscribe(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim()) return;
-    toast.success("Thanks for subscribing.");
+    toast.success("Welcome to FreshShoe! Check your inbox for your 10% welcome gift.");
     setEmail("");
   }
 
-  return (
-    <footer className="bg-black px-5 py-[3.125rem] text-white md:px-10 md:pb-5 md:pt-20">
-      <div className="mb-10 grid grid-cols-1 gap-8 lg:grid-cols-2">
-        {/* Newsletter */}
-        <div className="col-span-1">
-          <p className="mb-8 font-mono text-xs uppercase tracking-widest max-md:text-center">
-            Subscribe to our emails
-          </p>
-          <form className="flex flex-col gap-2" onSubmit={subscribe}>
-            <div className="relative flex w-full md:max-w-[24rem]">
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email Address"
-                aria-label="Email Address"
-                className="h-full w-full rounded-full border border-white bg-white px-3 py-2.5 pr-20 font-sans text-base font-normal text-black transition-all placeholder:text-light-charcoal focus:outline-none"
-              />
-              <button
-                type="submit"
-                className="btn btn-outline-black absolute right-1 top-1/2 z-[var(--z-content)] -translate-y-1/2 select-none border-transparent font-bold uppercase text-black active:opacity-85"
-              >
-                Sign Up
-              </button>
-            </div>
-          </form>
-        </div>
+  async function handleLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+      toast.success("You have been signed out.");
+    } catch {
+      toast.error("Could not sign out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
-        {/* Menu columns */}
-        <div className="col-span-1 md:grid md:grid-cols-4">
-          {MENUS.map((menu) => (
-            <div key={menu.key} className="col-span-1 border-neutral-600 max-md:border-b">
+  return (
+    <footer className="bg-[#18181b] text-white">
+      {/* ================= TẦNG 1: BRAND TRUST & PROMISES RIBBON ================= */}
+      <div className="border-b border-neutral-800">
+        <div className="mx-auto max-w-7xl px-5 py-8 md:px-10">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 text-center sm:text-left">
+            <div className="flex items-center justify-center sm:justify-start gap-3.5">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-neutral-300">
+                <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-white">
+                  Free Shipping
+                </p>
+                <p className="text-xs text-neutral-400">On all domestic orders over $100</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-center sm:justify-start gap-3.5">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-neutral-300">
+                <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-white">
+                  30-Day Easy Returns
+                </p>
+                <p className="text-xs text-neutral-400">Hassle-free exchanges & returns</p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-center sm:justify-start gap-3.5">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-neutral-300">
+                <svg className="size-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-white">
+                  Sustainable Footprint
+                </p>
+                <p className="text-xs text-neutral-400">Printed carbon impact on every shoe</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ================= TẦNG 2: MAIN DYNAMIC FOOTER ================= */}
+      <div className="mx-auto max-w-7xl px-5 py-14 md:px-10 md:py-16">
+        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
+          {/* Newsletter (chiếm 5 cột trên lg) */}
+          <div className="lg:col-span-5">
+            <p className="font-mono text-xs uppercase tracking-widest text-neutral-400 mb-2">
+              Stay in the loop
+            </p>
+            <h2 className="font-serif text-2xl text-white mb-3">
+              Get 10% off your first order
+            </h2>
+            <p className="text-xs text-neutral-400 leading-relaxed mb-6 max-w-md">
+              Sign up for our newsletter to receive an exclusive welcome discount, early access to new sustainable drops, and environmental transparency reports.
+            </p>
+
+            <form className="flex flex-col gap-2 max-w-md" onSubmit={handleSubscribe}>
+              <div className="relative flex w-full">
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter your email address"
+                  aria-label="Email Address for newsletter"
+                  className="h-12 w-full rounded-full border border-neutral-700 bg-neutral-900/90 px-4 pr-24 font-sans text-xs text-white placeholder:text-neutral-500 focus:border-white focus:outline-none focus:ring-1 focus:ring-white transition-all"
+                />
+                <button
+                  type="submit"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full bg-white px-5 py-2 font-mono text-xs font-semibold uppercase tracking-wider text-black transition-all hover:bg-neutral-200 active:scale-95 cursor-pointer"
+                >
+                  Join
+                </button>
+              </div>
+              <p className="text-[11px] text-neutral-500 mt-1">
+                🔒 We respect your privacy. No spam, unsubscribe at any time.
+              </p>
+            </form>
+          </div>
+
+          {/* Menus (chiếm 7 cột trên lg) */}
+          <div className="lg:col-span-7 grid grid-cols-1 gap-4 md:grid-cols-4">
+            {/* SHOP */}
+            <div className="border-neutral-800 max-md:border-b">
               <button
                 type="button"
-                className="flex w-full cursor-pointer items-center justify-between py-4 text-left text-lg md:hidden"
-                aria-expanded={openMenu === menu.key}
-                onClick={() => setOpenMenu(openMenu === menu.key ? "" : menu.key)}
+                className="flex w-full items-center justify-between py-3 text-left font-mono text-xs uppercase tracking-wider text-neutral-300 md:hidden"
+                onClick={() => setOpenMenu(openMenu === "shop" ? "" : "shop")}
               >
-                <span className="block w-full font-mono text-xs uppercase tracking-wider">
-                  {menu.title}
-                </span>
-                <span className="leading-none">{openMenu === menu.key ? "−" : "+"}</span>
+                <span>Shop</span>
+                <span>{openMenu === "shop" ? "−" : "+"}</span>
               </button>
-
-              <p className="mb-8 hidden font-mono text-xs uppercase tracking-wider md:block">
-                {menu.title}
+              <p className="hidden font-mono text-xs uppercase tracking-wider text-neutral-300 mb-6 md:block">
+                Shop
               </p>
-
-              <div
-                className={`pb-8 md:block md:py-0 ${
-                  openMenu === menu.key ? "block" : "hidden"
-                }`}
-              >
+              <div className={`pb-6 md:block md:py-0 ${openMenu === "shop" ? "block" : "hidden"}`}>
                 <ul className="grid gap-3">
-                  {menu.links.map((link) => (
+                  {SHOP_LINKS.map((link) => (
                     <li key={link.label}>
-                      <Link href={link.href} className="text-xs hover:underline">
+                      <Link
+                        href={link.href}
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
                         {link.label}
                       </Link>
                     </li>
@@ -144,31 +188,234 @@ export default function AppFooter() {
                 </ul>
               </div>
             </div>
-          ))}
+
+            {/* ABOUT */}
+            <div className="border-neutral-800 max-md:border-b">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-3 text-left font-mono text-xs uppercase tracking-wider text-neutral-300 md:hidden"
+                onClick={() => setOpenMenu(openMenu === "about" ? "" : "about")}
+              >
+                <span>About</span>
+                <span>{openMenu === "about" ? "−" : "+"}</span>
+              </button>
+              <p className="hidden font-mono text-xs uppercase tracking-wider text-neutral-300 mb-6 md:block">
+                About
+              </p>
+              <div className={`pb-6 md:block md:py-0 ${openMenu === "about" ? "block" : "hidden"}`}>
+                <ul className="grid gap-3">
+                  {ABOUT_LINKS.map((link) => (
+                    <li key={link.label}>
+                      <Link
+                        href={link.href}
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* HELP */}
+            <div className="border-neutral-800 max-md:border-b">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-3 text-left font-mono text-xs uppercase tracking-wider text-neutral-300 md:hidden"
+                onClick={() => setOpenMenu(openMenu === "help" ? "" : "help")}
+              >
+                <span>Help</span>
+                <span>{openMenu === "help" ? "−" : "+"}</span>
+              </button>
+              <p className="hidden font-mono text-xs uppercase tracking-wider text-neutral-300 mb-6 md:block">
+                Help
+              </p>
+              <div className={`pb-6 md:block md:py-0 ${openMenu === "help" ? "block" : "hidden"}`}>
+                <ul className="grid gap-3">
+                  <li>
+                    <a
+                      href="mailto:help@freshshoe.com?subject=Support%20Request%20-%20FreshShoe"
+                      className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline flex items-center gap-1.5"
+                    >
+                      <span className="truncate">help@freshshoe.com</span>
+                    </a>
+                  </li>
+                  <li>
+                    <Link
+                      href="/order-lookup"
+                      className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                    >
+                      Track Your Order
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href="/order-lookup"
+                      className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                    >
+                      Returns & Exchanges
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      href="/collection"
+                      className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                    >
+                      Size & Fit Guide
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            {/* ================= ACCOUNT (DYNAMIC CONTEXT-AWARE) ================= */}
+            <div className="border-neutral-800 max-md:border-b">
+              <button
+                type="button"
+                className="flex w-full items-center justify-between py-3 text-left font-mono text-xs uppercase tracking-wider text-neutral-300 md:hidden"
+                onClick={() => setOpenMenu(openMenu === "account" ? "" : "account")}
+              >
+                <span>Account</span>
+                <span>{openMenu === "account" ? "−" : "+"}</span>
+              </button>
+              <p className="hidden font-mono text-xs uppercase tracking-wider text-neutral-300 mb-6 md:block">
+                Account
+              </p>
+              <div className={`pb-6 md:block md:py-0 ${openMenu === "account" ? "block" : "hidden"}`}>
+                {user ? (
+                  // ĐÃ ĐĂNG NHẬP: Hiển thị Profile, Lịch sử đơn, Nút Đăng xuất
+                  <ul className="grid gap-3">
+                    <li className="border-b border-neutral-800 pb-2">
+                      <p className="text-[11px] text-neutral-500 font-mono uppercase tracking-wider">
+                        Signed in as
+                      </p>
+                      <p className="text-xs font-medium text-white truncate" title={user.email}>
+                        {user.name || user.email}
+                      </p>
+                    </li>
+                    <li>
+                      <Link
+                        href="/orders"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline flex items-center justify-between"
+                      >
+                        <span>My Orders</span>
+                        <span className="text-[10px] text-neutral-500">History</span>
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/profile"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        Profile Settings
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/order-lookup"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        Order Lookup
+                      </Link>
+                    </li>
+                    <li className="pt-1">
+                      <button
+                        type="button"
+                        disabled={loggingOut}
+                        onClick={handleLogout}
+                        className="text-xs text-red hover:underline cursor-pointer transition-colors"
+                      >
+                        {loggingOut ? "Signing out…" : "Sign Out"}
+                      </button>
+                    </li>
+                  </ul>
+                ) : (
+                  // CHƯA ĐĂNG NHẬP (Guest): Hiển thị Sign In, Create Account, Guest Tracking
+                  <ul className="grid gap-3">
+                    <li>
+                      <Link
+                        href="/login"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline font-medium"
+                      >
+                        Sign In
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/register"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        Create Account
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/order-lookup"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        Track Guest Order
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/login"
+                        className="text-xs text-neutral-400 transition-colors hover:text-white hover:underline"
+                      >
+                        Forgot Password?
+                      </Link>
+                    </li>
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Social + legal */}
-      <div className="flex flex-col gap-6 border-t border-neutral-600 pt-6 md:flex-row md:items-center md:justify-between">
-        <div className="flex justify-center gap-3 md:justify-start">
-          {SOCIALS.map((s) => (
-            <a
-              key={s.label}
-              href="#"
-              aria-label={s.label}
-              className="btn btn-icon-white size-9"
-              onClick={(e) => e.preventDefault()}
-            >
-              <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
-                <path d={s.path} />
-              </svg>
-            </a>
-          ))}
-        </div>
+      {/* ================= TẦNG 3: BOTTOM BAR (PAYMENT, SOCIALS & LEGAL) ================= */}
+      <div className="border-t border-neutral-800 bg-[#121214]">
+        <div className="mx-auto max-w-7xl px-5 py-6 md:px-10">
+          <div className="flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
+            {/* Social Icons */}
+            <div className="flex items-center justify-center md:justify-start gap-3">
+              <span className="text-xs font-mono text-neutral-500 uppercase tracking-wider mr-2 hidden sm:inline">
+                Follow us:
+              </span>
+              {SOCIALS.map((s) => (
+                <a
+                  key={s.label}
+                  href="#"
+                  aria-label={s.label}
+                  className="flex size-8 items-center justify-center rounded-full border border-neutral-700 bg-neutral-800/80 text-neutral-400 transition-all hover:border-white hover:text-white hover:scale-105"
+                  onClick={(e) => e.preventDefault()}
+                >
+                  <svg className="size-3.5" viewBox="0 0 24 24" fill="currentColor">
+                    <path d={s.path} />
+                  </svg>
+                </a>
+              ))}
+            </div>
 
-        <p className="text-center text-xs text-neutral-400 md:text-right">
-          © 2026 FreshShoe. Academic project for educational purposes only.
-        </p>
+            {/* Payment Trust Badges */}
+            <div className="flex items-center justify-center gap-2 flex-wrap text-[11px] font-mono uppercase text-neutral-400">
+              <span className="rounded border border-neutral-700 px-2 py-0.5 bg-neutral-900">
+                COD Available
+              </span>
+              <span className="rounded border border-neutral-700 px-2 py-0.5 bg-neutral-900">
+                Bank Transfer
+              </span>
+              <span className="rounded border border-neutral-700 px-2 py-0.5 bg-neutral-900">
+                Visa / Master
+              </span>
+            </div>
+
+            {/* Copyright & Academic Notice */}
+            <p className="text-center text-xs text-neutral-500 md:text-right">
+              © {new Date().getFullYear()} FreshShoe. Academic project for educational purposes only.
+            </p>
+          </div>
+        </div>
       </div>
     </footer>
   );

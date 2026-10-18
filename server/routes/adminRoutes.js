@@ -63,6 +63,35 @@ router.put(
   c.updateStock
 );
 
+// ---------- Categories ----------
+router.get('/categories', c.listCategories);
+router.post(
+  '/categories',
+  [
+    body('name').trim().notEmpty().withMessage('Vui long nhap ten danh muc').isLength({ max: 100 }).withMessage('Ten danh muc toi da 100 ky tu'),
+    body('description').optional({ values: 'null' }).trim().isLength({ max: 500 }),
+    body('imageUrl').optional({ values: 'null' }).trim(),
+    body('sortOrder').optional().isInt({ min: 0, max: 10000 }).toInt(),
+  ],
+  validate,
+  c.createCategory
+);
+
+router.put(
+  '/categories/:id',
+  idParam,
+  [
+    body('name').optional().trim().notEmpty().withMessage('Ten danh muc khong duoc de trong').isLength({ max: 100 }).withMessage('Ten danh muc toi da 100 ky tu'),
+    body('description').optional({ values: 'null' }).trim().isLength({ max: 500 }),
+    body('imageUrl').optional({ values: 'null' }).trim(),
+    body('sortOrder').optional().isInt({ min: 0, max: 10000 }).toInt(),
+  ],
+  validate,
+  c.updateCategory
+);
+
+router.delete('/categories/:id', idParam, validate, c.deleteCategory);
+
 // ---------- Orders ----------
 router.get('/orders', c.listOrders);
 router.get('/orders/:id', idParam, validate, c.getOrder);

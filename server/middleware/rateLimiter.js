@@ -41,7 +41,7 @@ const registerLimiter = rateLimit({
 // Rieng cho gui OTP (chong spam bom mail / brute force)
 const otpLimiter = rateLimit({
   windowMs: WINDOW_MS,
-  max: num(process.env.OTP_RATE_LIMIT_MAX, 5),
+  max: num(process.env.OTP_RATE_LIMIT_MAX, process.env.NODE_ENV === 'production' ? 5 : 50),
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Yeu cau gui OTP qua nhieu lan, thu lai sau 15 phut', code: 'RATE_LIMITED' },
