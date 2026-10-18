@@ -12,6 +12,7 @@ const { checkCouponRules } = require('../utils/coupon');
 const { orderSummary, orderFull } = require('../utils/serializers');
 const { hasRetryablePgCode } = require('../utils/pgErrors');
 const { verifyCaptcha } = require('../utils/captcha');
+const { generateAndSaveMagicLink, verifyMagicLink } = require('../utils/otp');
 
 // Voi isolationLevel Serializable, nhieu don cung tranh 1 dong ton kho se bi Postgres
 // abort bot (loi 40001 -> Prisma P2034). Do la co che binh thuong, khong phai loi du lieu.
@@ -505,6 +506,49 @@ exports.lookupOrder = asyncHandler(async (req, res) => {
   // Nguoi tra cuu da tu nhap dung email roi -> khong can tra lai user.id/name (thong tin noi bo,
   // khong phuc vu viec xem don). Bo field user truoc khi serialize de orderFull() bo qua khoi user.
   res.json({ order: orderFull({ ...order, user: undefined }) });
+});
+
+// POST /api/orders/lookup/send-link — [MAGIC LINK] Gui link tra cuu toan bo don hang vao email khach
+exports.sendMagicLookupLink = asyncHandler(async (req, res) => {
+  const email = String(req.body.email || '').toLowerCase().trim();
+  const clientUrl = req.headers.origin || process.env.CLIENT_URL || 'http://localhost:3000';
+
+  const result = await generateAndSaveMagicLink(email, clientUrl);
+
+  res.json({
+    status: 'ok',
+    message: `Lien ket tra cuu don hang da duoc gui toi email ${email}. Vui long kiem tra hop thu.`,
+    details: {
+      expiresInMinutes: 15,
+      debugToken: result.debugToken,
+    },
+  });
+});
+
+// POST /api/orders/lookup/verify — [MAGIC LINK] Xac thuc token va tra ve tat ca don hang cua email
+exports.verifyMagicLookupLink = asyncHandler(async (req, res) => {
+  const { token } = req.body;
+  const verification = await verifyMagicLink(token);
+
+  if (!verification.valid) {
+    throw ApiError.badRequest(verification.message, verification.code);
+  }
+
+  const email = verification.email;
+
+  // Tim tat ca don hang thuoc ve email nay (ca user that va guest cu)
+  const orders = await prisma.order.findMany({
+    where: {
+      user: { email },
+    },
+    include: ORDER_INCLUDE,
+    orderBy: { createdAt: 'desc' },
+  });
+
+  res.json({
+    email,
+    orders: orders.map((o) => orderFull({ ...o, user: undefined })),
+  });
 });
 
 // POST /api/orders

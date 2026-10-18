@@ -3,7 +3,7 @@ const express = require('express');
 const { body, param, query } = require('express-validator');
 const validate = require('../middleware/validate');
 const auth = require('../middleware/auth');
-const { orderLimiter } = require('../middleware/rateLimiter');
+const { orderLimiter, otpLimiter } = require('../middleware/rateLimiter');
 const c = require('../controllers/orderController');
 
 const router = express.Router();
@@ -61,6 +61,27 @@ router.get(
   ],
   validate,
   c.lookupOrder
+);
+
+// POST /api/orders/lookup/send-link — [MAGIC LINK] Gui link tra cuu all don hang
+router.post(
+  '/lookup/send-link',
+  otpLimiter,
+  [
+    body('email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
+  ],
+  validate,
+  c.sendMagicLookupLink
+);
+
+// POST /api/orders/lookup/verify — [MAGIC LINK] Xac thuc link va tra ve tat ca don hang
+router.post(
+  '/lookup/verify',
+  [
+    body('token').trim().notEmpty().withMessage('Thieu token xac thuc'),
+  ],
+  validate,
+  c.verifyMagicLookupLink
 );
 
 // ============================================================

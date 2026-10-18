@@ -109,7 +109,98 @@ async function sendOtpEmail(toEmail, otp, purpose = 'registration') {
   }
 }
 
+/**
+ * Gui Magic Link tra cuu don hang qua email
+ */
+async function sendMagicLinkEmail(toEmail, magicLink) {
+  const mailer = getTransporter();
+  const brandName = process.env.BRAND_NAME || 'Freshoe Store';
+  const senderName = process.env.SMTP_FROM_NAME || brandName;
+  const senderEmail = (process.env.SMTP_USER || 'no-reply@freshoe.com').replace(/["']/g, '').trim();
+
+  const subject = `[${brandName}] Liên kết xem tất cả đơn hàng của bạn`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="vi">
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>${subject}</title>
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f7f8; margin: 0; padding: 24px; color: #212121; }
+        .card { max-width: 500px; margin: 0 auto; background: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06); }
+        .header { background: #18181b; padding: 32px 24px; text-align: center; }
+        .header h1 { margin: 0; color: #ffffff; font-size: 24px; letter-spacing: 2px; text-transform: uppercase; }
+        .body { padding: 32px 24px; }
+        .text { font-size: 15px; line-height: 1.6; color: #4b5563; margin-bottom: 24px; }
+        .btn-container { text-align: center; margin: 32px 0; }
+        .btn { display: inline-block; background: #18181b; color: #ffffff !important; text-decoration: none; font-size: 15px; font-weight: 600; padding: 14px 32px; border-radius: 999px; letter-spacing: 0.5px; }
+        .badge { display: inline-block; background: #ecfdf5; color: #047857; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; margin-bottom: 12px; }
+        .link-alt { word-break: break-all; font-size: 12px; color: #6b7280; background: #f3f4f6; padding: 10px; border-radius: 8px; margin-top: 16px; }
+        .warning { font-size: 13px; color: #dc2626; background: #fef2f2; border-left: 4px solid #ef4444; padding: 12px; border-radius: 6px; margin-top: 24px; }
+        .footer { border-top: 1px solid #f3f4f6; padding: 20px 24px; text-align: center; font-size: 12px; color: #9ca3af; }
+      </style>
+    </head>
+    <body>
+      <div class="card">
+        <div class="header">
+          <h1>${brandName}</h1>
+        </div>
+        <div class="body">
+          <div style="text-align: center;">
+            <span class="badge">Tra cứu đơn hàng</span>
+          </div>
+          <p class="text">
+            Xin chào,<br>
+            Chúng tôi nhận được yêu cầu xem tất cả đơn hàng đã đặt tại <strong>${brandName}</strong> cho email <strong>${toEmail}</strong>.
+          </p>
+          <div class="btn-container">
+            <a href="${magicLink}" class="btn" target="_blank">Xem tất cả đơn hàng của bạn</a>
+          </div>
+          <p style="font-size: 13px; color: #6b7280; text-align: center; margin: 0;">
+            Liên kết bảo mật này có hiệu lực trong vòng <strong>15 phút</strong>.
+          </p>
+          <div class="link-alt">
+            Nếu nút bấm trên không hoạt động, bạn có thể sao chép liên kết này vào trình duyệt:<br>
+            <a href="${magicLink}" style="color: #4b5563;">${magicLink}</a>
+          </div>
+          <div class="warning">
+            ⚠️ <strong>Lưu ý:</strong> Nếu bạn không yêu cầu tra cứu đơn hàng, bạn có thể yên tâm bỏ qua email này.
+          </div>
+        </div>
+        <div class="footer">
+          Đây là email tự động từ hệ thống ${brandName}. Vui lòng không trả lời thư này.<br>
+          © ${new Date().getFullYear()} ${brandName}. All rights reserved.
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  if (!mailer) {
+    console.log(`[EMAIL DEV FALLBACK] Chua cau hinh SMTP -> In magic link ra console:`);
+    console.log(`[MAGIC LINK] ${magicLink} (Gui den ${toEmail})`);
+    return { sent: false, reason: 'NO_SMTP_CONFIG' };
+  }
+
+  try {
+    const info = await mailer.sendMail({
+      from: `"${senderName}" <${senderEmail}>`,
+      to: toEmail,
+      subject,
+      html,
+    });
+    console.log(`[MAGIC LINK SENT] Da gui link den ${toEmail} (Message ID: ${info.messageId})`);
+    return { sent: true, messageId: info.messageId };
+  } catch (error) {
+    console.error(`[MAGIC LINK ERROR] Gui mail that bai den ${toEmail}:`, error.message);
+    return { sent: false, error: error.message };
+  }
+}
+
 module.exports = {
   sendOtpEmail,
+  sendMagicLinkEmail,
   getTransporter,
 };

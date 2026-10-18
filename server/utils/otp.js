@@ -3,7 +3,7 @@
 const crypto = require('crypto');
 const prisma = require('../config/db');
 const ApiError = require('./ApiError');
-const { sendOtpEmail } = require('./email');
+const { sendOtpEmail, sendMagicLinkEmail } = require('./email');
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 phut
 const RESEND_COOLDOWN_MS = 60 * 1000; // 60 giay
@@ -156,10 +156,115 @@ async function verifyOtp(email, otp, purpose = 'registration') {
   return { valid: true };
 }
 
+const MAGIC_LINK_EXPIRY_MS = 15 * 60 * 1000; // 15 phut
+
+/**
+ * Sinh va luu token Magic Link tra cuu don hang, gui email cho khach
+ */
+async function generateAndSaveMagicLink(email, clientUrl = 'http://localhost:3000') {
+  const normalizedEmail = String(email).toLowerCase().trim();
+  const purpose = 'magic_lookup';
+
+  // Kiem tra cooldown gui lai (60 giay)
+  const existing = await prisma.emailOtp.findUnique({
+    where: { email_purpose: { email: normalizedEmail, purpose } },
+  });
+
+  const now = new Date();
+  if (existing) {
+    const elapsed = now.getTime() - new Date(existing.updatedAt).getTime();
+    if (elapsed < RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((RESEND_COOLDOWN_MS - elapsed) / 1000);
+      throw ApiError.badRequest(
+        `Vui long doi ${waitSec} giay truoc khi yeu cau lien ket moi`,
+        'OTP_COOLDOWN'
+      );
+    }
+  }
+
+  // Sinh token ngau nhien 32 bytes (64 hex characters)
+  const token = crypto.randomBytes(32).toString('hex');
+  const tokenHash = hashOtp(token);
+  const expiresAt = new Date(now.getTime() + MAGIC_LINK_EXPIRY_MS);
+
+  await prisma.emailOtp.upsert({
+    where: { email_purpose: { email: normalizedEmail, purpose } },
+    update: {
+      otpHash: tokenHash,
+      attempts: 0,
+      expiresAt,
+      updatedAt: now,
+    },
+    create: {
+      email: normalizedEmail,
+      otpHash: tokenHash,
+      purpose,
+      attempts: 0,
+      expiresAt,
+    },
+  });
+
+  const magicLink = `${String(clientUrl).replace(/\/+$/, '')}/orders/guest-track?token=${token}`;
+
+  // Gui email thuc te qua Nodemailer
+  sendMagicLinkEmail(normalizedEmail, magicLink).catch((err) => {
+    console.error(`[MAGIC LINK EMAIL FAILED] Khong gui duoc email toi ${normalizedEmail}:`, err.message);
+  });
+
+  return {
+    expiresInSeconds: Math.floor(MAGIC_LINK_EXPIRY_MS / 1000),
+    magicLink,
+    debugToken: process.env.NODE_ENV !== 'production' ? token : undefined,
+  };
+}
+
+/**
+ * Xac thuc token Magic Link
+ */
+async function verifyMagicLink(token) {
+  if (!token || typeof token !== 'string') {
+    return { valid: false, code: 'INVALID_TOKEN', message: 'Thieu token hoac token khong hop le' };
+  }
+
+  const tokenHash = hashOtp(token.trim());
+  const purpose = 'magic_lookup';
+
+  const record = await prisma.emailOtp.findFirst({
+    where: {
+      otpHash: tokenHash,
+      purpose,
+    },
+  });
+
+  if (!record) {
+    return {
+      valid: false,
+      code: 'INVALID_OR_EXPIRED_TOKEN',
+      message: 'Lien ket tra cuu khong hop le hoac da het han.',
+    };
+  }
+
+  if (new Date() > record.expiresAt) {
+    return {
+      valid: false,
+      code: 'TOKEN_EXPIRED',
+      message: 'Lien ket tra cuu da het han. Vui long yeu cau lien ket moi.',
+    };
+  }
+
+  return {
+    valid: true,
+    email: record.email,
+  };
+}
+
 module.exports = {
   generateAndSaveOtp,
   verifyOtp,
+  generateAndSaveMagicLink,
+  verifyMagicLink,
   OTP_EXPIRY_MS,
+  MAGIC_LINK_EXPIRY_MS,
   RESEND_COOLDOWN_MS,
   MAX_ATTEMPTS,
 };

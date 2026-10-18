@@ -121,11 +121,15 @@ export const useCartStore = create<CartState>()(
       total: () =>
         Math.max(0, get().subtotal() + get().shippingFee() - get().discount()),
 
-      // Có món hết hàng / ngừng bán -> chặn checkout
+      // Có món hết hàng / ngừng bán / vượt hạn mức (khách vãng lai tối đa 5 đôi/mẫu, 10 đôi/đơn) -> chặn checkout
       hasUnavailableItems: () => {
         if (!get().isGuest()) return get().dbItems.some((i) => !i.available);
-        return get().localItems.some(
-          (i) => i.unavailable || (i.stock !== null && i.stock < i.quantity),
+        const totalQty = get().localItems.reduce((sum, i) => sum + i.quantity, 0);
+        return (
+          totalQty > 10 ||
+          get().localItems.some(
+            (i) => i.unavailable || (i.stock !== null && i.stock < i.quantity) || i.quantity > 5,
+          )
         );
       },
 

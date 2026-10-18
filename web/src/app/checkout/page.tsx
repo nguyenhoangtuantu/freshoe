@@ -50,22 +50,19 @@ function isValidPhone(phone: string): boolean {
 function validateField(field: string, value: string): string | null {
   const trimmed = (value || "").trim();
   switch (field) {
+    case "name":
     case "contact.name":
-      if (!trimmed) return "Full name is required";
-      if (trimmed.length > 100) return "Full name must be 100 characters or less";
-      return null;
-    case "contact.email":
-      if (!trimmed) return "Email is required";
-      if (!isValidEmail(trimmed)) return "Please enter a valid email address (e.g. name@example.com)";
-      return null;
-    case "contact.phone":
-      if (!trimmed) return "Phone number is required";
-      if (!isValidPhone(trimmed)) return "Please enter a valid phone number (9–15 digits)";
-      return null;
     case "address.name":
       if (!trimmed) return "Recipient name is required";
       if (trimmed.length > 100) return "Recipient name must be 100 characters or less";
       return null;
+    case "email":
+    case "contact.email":
+      if (!trimmed) return "Email address is required";
+      if (!isValidEmail(trimmed)) return "Please enter a valid email address (e.g. name@example.com)";
+      return null;
+    case "phone":
+    case "contact.phone":
     case "address.phone":
       if (!trimmed) return "Phone number is required";
       if (!isValidPhone(trimmed)) return "Please enter a valid phone number (9–15 digits)";
@@ -170,18 +167,65 @@ export default function CheckoutPage() {
   // Prefill từ profile khi user đã load xong
   useEffect(() => {
     if (!user) return;
-    setAddress((prev) => {
-      const saved = typeof user.address === "object" && user.address ? user.address : null;
-      return {
-        name: prev.name || user.name || "",
-        phone: prev.phone || user.phone || "",
-        street: prev.street || saved?.street || "",
-        ward: prev.ward || saved?.ward || "",
-        district: prev.district || saved?.district || "",
-        city: prev.city || saved?.city || "",
-      };
-    });
+    const saved = typeof user.address === "object" && user.address ? user.address : null;
+    const uName = user.name || "";
+    const uPhone = user.phone || "";
+    const uEmail = user.email || "";
+    setAddress((prev) => ({
+      name: prev.name || uName,
+      phone: prev.phone || uPhone,
+      street: prev.street || saved?.street || "",
+      ward: prev.ward || saved?.ward || "",
+      district: prev.district || saved?.district || "",
+      city: prev.city || saved?.city || "",
+    }));
+    setContact((prev) => ({
+      name: prev.name || uName,
+      phone: prev.phone || uPhone,
+      email: prev.email || uEmail,
+    }));
   }, [user]);
+
+  function handleNameChange(val: string) {
+    setAddress((prev) => ({ ...prev, name: val }));
+    setContact((prev) => ({ ...prev, name: val }));
+    if (touched.name || errors.name) {
+      const err = validateField("name", val);
+      setErrors((prev) => {
+        const next = { ...prev };
+        if (err) next.name = err;
+        else delete next.name;
+        return next;
+      });
+    }
+  }
+
+  function handlePhoneChange(val: string) {
+    setAddress((prev) => ({ ...prev, phone: val }));
+    setContact((prev) => ({ ...prev, phone: val }));
+    if (touched.phone || errors.phone) {
+      const err = validateField("phone", val);
+      setErrors((prev) => {
+        const next = { ...prev };
+        if (err) next.phone = err;
+        else delete next.phone;
+        return next;
+      });
+    }
+  }
+
+  function handleEmailChange(val: string) {
+    setContact((prev) => ({ ...prev, email: val }));
+    if (touched.email || errors.email) {
+      const err = validateField("email", val);
+      setErrors((prev) => {
+        const next = { ...prev };
+        if (err) next.email = err;
+        else delete next.email;
+        return next;
+      });
+    }
+  }
 
   function handleBlur(field: string, value: string) {
     setTouched((prev) => ({ ...prev, [field]: true }));
@@ -192,20 +236,6 @@ export default function CheckoutPage() {
       else delete next[field];
       return next;
     });
-  }
-
-  function handleContactChange(key: "name" | "email" | "phone", val: string) {
-    setContact((prev) => ({ ...prev, [key]: val }));
-    const field = `contact.${key}`;
-    if (touched[field] || errors[field]) {
-      const err = validateField(field, val);
-      setErrors((prev) => {
-        const next = { ...prev };
-        if (err) next[field] = err;
-        else delete next[field];
-        return next;
-      });
-    }
   }
 
   function handleAddressChange(key: keyof Address, val: string) {
@@ -238,22 +268,17 @@ export default function CheckoutPage() {
   function validateForm(): Record<string, string> {
     const errs: Record<string, string> = {};
 
-    if (!isLoggedIn) {
-      const cNameErr = validateField("contact.name", contact.name);
-      if (cNameErr) errs["contact.name"] = cNameErr;
+    const nameVal = (address.name || contact.name || "").trim();
+    const nameErr = validateField("name", nameVal);
+    if (nameErr) errs.name = nameErr;
 
-      const cEmailErr = validateField("contact.email", contact.email);
-      if (cEmailErr) errs["contact.email"] = cEmailErr;
+    const phoneVal = (address.phone || contact.phone || "").trim();
+    const phoneErr = validateField("phone", phoneVal);
+    if (phoneErr) errs.phone = phoneErr;
 
-      const cPhoneErr = validateField("contact.phone", contact.phone);
-      if (cPhoneErr) errs["contact.phone"] = cPhoneErr;
-    }
-
-    const aNameErr = validateField("address.name", address.name || "");
-    if (aNameErr) errs["address.name"] = aNameErr;
-
-    const aPhoneErr = validateField("address.phone", address.phone || "");
-    if (aPhoneErr) errs["address.phone"] = aPhoneErr;
+    const emailVal = (isLoggedIn ? user?.email || contact.email : contact.email || "").trim();
+    const emailErr = validateField("email", emailVal);
+    if (emailErr) errs.email = emailErr;
 
     const aStreetErr = validateField("address.street", address.street || "");
     if (aStreetErr) errs["address.street"] = aStreetErr;
@@ -285,16 +310,12 @@ export default function CheckoutPage() {
     if (Object.keys(formErrors).length > 0) {
       setErrors(formErrors);
       const allTouched: Record<string, boolean> = {
-        "address.name": true,
-        "address.phone": true,
+        name: true,
+        phone: true,
+        email: true,
         "address.street": true,
         "address.city": true,
       };
-      if (!isLoggedIn) {
-        allTouched["contact.name"] = true;
-        allTouched["contact.email"] = true;
-        allTouched["contact.phone"] = true;
-      }
       setTouched((prev) => ({ ...prev, ...allTouched }));
 
       setError("Please check the required fields highlighted below.");
@@ -302,15 +323,18 @@ export default function CheckoutPage() {
       // Scroll to the first error element
       const firstKey = Object.keys(formErrors)[0];
       const fieldIdMap: Record<string, string> = {
-        "contact.name": "contact-name",
-        "contact.email": "contact-email",
-        "contact.phone": "contact-phone",
-        "address.name": "address-name",
-        "address.phone": "address-phone",
-        "address.street": "address-street",
-        "address.city": "address-city",
-        "address.ward": "address-ward",
-        "address.district": "address-district",
+        name: "shipping-name",
+        "contact.name": "shipping-name",
+        "address.name": "shipping-name",
+        phone: "shipping-phone",
+        "contact.phone": "shipping-phone",
+        "address.phone": "shipping-phone",
+        email: "shipping-email",
+        "contact.email": "shipping-email",
+        "address.street": "shipping-street",
+        "address.city": "shipping-city",
+        "address.ward": "shipping-ward",
+        "address.district": "shipping-district",
         note: "order-note",
       };
       const elementId = fieldIdMap[firstKey];
@@ -325,10 +349,14 @@ export default function CheckoutPage() {
     setSubmitting(true);
 
     const cart = useCartStore.getState();
+    const recipientName = (address.name || contact.name || "").trim();
+    const recipientPhone = (address.phone || contact.phone || "").trim();
+    const customerEmail = (isLoggedIn ? user?.email : contact.email)?.trim() || "";
+
     const payload = {
       shippingAddress: {
-        name: address.name?.trim(),
-        phone: address.phone?.trim(),
+        name: recipientName,
+        phone: recipientPhone,
         street: address.street?.trim(),
         ward: address.ward?.trim() || undefined,
         district: address.district?.trim() || undefined,
@@ -349,12 +377,12 @@ export default function CheckoutPage() {
           ...payload,
           items: cart.guestOrderItems(),
           contact: {
-            name: contact.name.trim(),
-            email: contact.email.trim(),
-            phone: contact.phone.trim(),
+            name: recipientName,
+            email: customerEmail,
+            phone: recipientPhone,
           },
         }));
-        setGuestEmail(data.guestEmail || contact.email.trim());
+        setGuestEmail(data.guestEmail || customerEmail);
       }
 
       setPlacedOrder(data.order);
@@ -547,187 +575,155 @@ export default function CheckoutPage() {
           <div className="grid content-start gap-2.5 lg:col-span-2">
             {error && <div className="rounded-xl bg-red/10 p-4 text-sm text-red">{error}</div>}
 
-            {/* Contact (guest only) */}
-            {!isLoggedIn && (
-              <section className="rounded-[var(--radius)] bg-white p-6">
-                <h2 className="mb-5 font-mono text-xs uppercase tracking-widest">Contact</h2>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="contact-name"
-                      className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
-                    >
-                      Full name <span className="text-red">*</span>
-                    </label>
-                    <input
-                      id="contact-name"
-                      name="contact.name"
-                      type="text"
-                      maxLength={100}
-                      className={fieldClass("contact.name")}
-                      value={contact.name}
-                      onChange={(e) => handleContactChange("name", e.target.value)}
-                      onBlur={() => handleBlur("contact.name", contact.name)}
-                    />
-                    <FieldError error={isFieldInvalid("contact.name") ? errors["contact.name"] : undefined} />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="contact-email"
-                      className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
-                    >
-                      Email <span className="text-red">*</span>
-                    </label>
-                    <input
-                      id="contact-email"
-                      name="contact.email"
-                      type="email"
-                      className={fieldClass("contact.email")}
-                      placeholder="Used to look your order up later"
-                      value={contact.email}
-                      onChange={(e) => handleContactChange("email", e.target.value)}
-                      onBlur={() => handleBlur("contact.email", contact.email)}
-                    />
-                    <FieldError error={isFieldInvalid("contact.email") ? errors["contact.email"] : undefined} />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="contact-phone"
-                      className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
-                    >
-                      Phone <span className="text-red">*</span>
-                    </label>
-                    <input
-                      id="contact-phone"
-                      name="contact.phone"
-                      type="tel"
-                      maxLength={20}
-                      className={fieldClass("contact.phone")}
-                      value={contact.phone}
-                      onChange={(e) => handleContactChange("phone", e.target.value)}
-                      onBlur={() => handleBlur("contact.phone", contact.phone)}
-                    />
-                    <FieldError error={isFieldInvalid("contact.phone") ? errors["contact.phone"] : undefined} />
-                  </div>
-                </div>
-              </section>
-            )}
-
-            {/* Shipping address */}
+            {/* Shipping Information (Merged Contact & Shipping Address) */}
             <section className="rounded-[var(--radius)] bg-white p-6">
               <h2 className="mb-5 font-mono text-xs uppercase tracking-widest">
-                Shipping address
+                Shipping information
               </h2>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label
-                    htmlFor="address-name"
+                    htmlFor="shipping-name"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
-                    Recipient <span className="text-red">*</span>
+                    Recipient name <span className="text-red">*</span>
                   </label>
                   <input
-                    id="address-name"
-                    name="address.name"
+                    id="shipping-name"
+                    name="name"
                     type="text"
                     maxLength={100}
-                    className={fieldClass("address.name")}
-                    value={address.name || ""}
-                    onChange={(e) => handleAddressChange("name", e.target.value)}
-                    onBlur={() => handleBlur("address.name", address.name || "")}
+                    placeholder="Full name"
+                    className={fieldClass("name")}
+                    value={address.name || contact.name}
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    onBlur={() => handleBlur("name", address.name || contact.name)}
                   />
-                  <FieldError error={isFieldInvalid("address.name") ? errors["address.name"] : undefined} />
+                  <FieldError error={isFieldInvalid("name") ? errors.name : undefined} />
                 </div>
+
                 <div>
                   <label
-                    htmlFor="address-phone"
+                    htmlFor="shipping-phone"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
-                    Phone <span className="text-red">*</span>
+                    Phone number <span className="text-red">*</span>
                   </label>
                   <input
-                    id="address-phone"
-                    name="address.phone"
+                    id="shipping-phone"
+                    name="phone"
                     type="tel"
                     maxLength={20}
-                    className={fieldClass("address.phone")}
-                    value={address.phone || ""}
-                    onChange={(e) => handleAddressChange("phone", e.target.value)}
-                    onBlur={() => handleBlur("address.phone", address.phone || "")}
+                    placeholder="Phone number"
+                    className={fieldClass("phone")}
+                    value={address.phone || contact.phone}
+                    onChange={(e) => handlePhoneChange(e.target.value)}
+                    onBlur={() => handleBlur("phone", address.phone || contact.phone)}
                   />
-                  <FieldError error={isFieldInvalid("address.phone") ? errors["address.phone"] : undefined} />
+                  <FieldError error={isFieldInvalid("phone") ? errors.phone : undefined} />
                 </div>
+
                 <div className="sm:col-span-2">
                   <label
-                    htmlFor="address-street"
+                    htmlFor="shipping-email"
+                    className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
+                  >
+                    Email address <span className="text-red">*</span>
+                  </label>
+                  <input
+                    id="shipping-email"
+                    name="email"
+                    type="email"
+                    className={fieldClass("email")}
+                    placeholder="For invoice and order tracking"
+                    value={isLoggedIn ? (user?.email || contact.email) : contact.email}
+                    disabled={isLoggedIn}
+                    onChange={(e) => handleEmailChange(e.target.value)}
+                    onBlur={() => handleBlur("email", isLoggedIn ? (user?.email || "") : contact.email)}
+                  />
+                  <p className="mt-1 text-[11px] text-light-charcoal">
+                    Order confirmation, invoice, and tracking details will be sent to this email.
+                  </p>
+                  <FieldError error={isFieldInvalid("email") ? errors.email : undefined} />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="shipping-street"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
                     Street address <span className="text-red">*</span>
                   </label>
                   <input
-                    id="address-street"
+                    id="shipping-street"
                     name="address.street"
                     type="text"
                     maxLength={200}
                     className={fieldClass("address.street")}
-                    placeholder="Number and street"
+                    placeholder="House number and street name"
                     value={address.street || ""}
                     onChange={(e) => handleAddressChange("street", e.target.value)}
                     onBlur={() => handleBlur("address.street", address.street || "")}
                   />
                   <FieldError error={isFieldInvalid("address.street") ? errors["address.street"] : undefined} />
                 </div>
+
                 <div className="sm:col-span-2">
                   <label
-                    htmlFor="address-ward"
+                    htmlFor="shipping-ward"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
-                    Apartment, suite, etc.
+                    Apartment, suite, etc. (optional)
                   </label>
                   <input
-                    id="address-ward"
+                    id="shipping-ward"
                     name="address.ward"
                     type="text"
                     maxLength={100}
                     className={fieldClass("address.ward")}
+                    placeholder="Apartment, suite, unit, building, floor, etc."
                     value={address.ward || ""}
                     onChange={(e) => handleAddressChange("ward", e.target.value)}
                     onBlur={() => handleBlur("address.ward", address.ward || "")}
                   />
                   <FieldError error={isFieldInvalid("address.ward") ? errors["address.ward"] : undefined} />
                 </div>
+
                 <div>
                   <label
-                    htmlFor="address-city"
+                    htmlFor="shipping-city"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
                     City <span className="text-red">*</span>
                   </label>
                   <input
-                    id="address-city"
+                    id="shipping-city"
                     name="address.city"
                     type="text"
                     maxLength={100}
                     className={fieldClass("address.city")}
+                    placeholder="City"
                     value={address.city || ""}
                     onChange={(e) => handleAddressChange("city", e.target.value)}
                     onBlur={() => handleBlur("address.city", address.city || "")}
                   />
                   <FieldError error={isFieldInvalid("address.city") ? errors["address.city"] : undefined} />
                 </div>
+
                 <div>
                   <label
-                    htmlFor="address-district"
+                    htmlFor="shipping-district"
                     className="mb-1.5 block text-xs tracking-wide text-light-charcoal"
                   >
-                    State / Province
+                    State / Province (optional)
                   </label>
                   <input
-                    id="address-district"
+                    id="shipping-district"
                     name="address.district"
                     type="text"
                     maxLength={100}
                     className={fieldClass("address.district")}
+                    placeholder="State or province"
                     value={address.district || ""}
                     onChange={(e) => handleAddressChange("district", e.target.value)}
                     onBlur={() => handleBlur("address.district", address.district || "")}
@@ -863,7 +859,7 @@ export default function CheckoutPage() {
 
               {snap.hasUnavailableItems && (
                 <div className="mt-4 rounded-xl bg-red/10 p-3 text-xs text-red">
-                  Some items in your cart are no longer available. Please review your cart before placing your order.
+                  Some items in your cart are no longer available or exceed quantity limits (guests are limited to 5 pairs per item, 10 pairs total). Please review your cart before placing your order.
                 </div>
               )}
 

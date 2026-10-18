@@ -125,7 +125,8 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
 
     // Số đôi cùng size đã có trong giỏ. Tồn kho kiểm theo TỔNG (giỏ + lần thêm),
     // đúng quy tắc server áp dụng ở /cart/add.
-    const inCartQty = useCartStore.getState().quantityOf(product.id, selectedSize);
+    const cartState = useCartStore.getState();
+    const inCartQty = cartState.quantityOf(product.id, selectedSize);
     const stock = selectedVariant?.stock ?? 0;
     if (inCartQty + selectedQuantity > stock) {
       toast.warning(
@@ -134,6 +135,24 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
           : `Only ${stock - inCartQty} more available in size ${selectedSize}`,
       );
       return;
+    }
+
+    // Khách vãng lai: giới hạn 5 đôi / mẫu và tối đa 10 đôi / đơn hàng
+    if (!user) {
+      if (inCartQty + selectedQuantity > 5) {
+        toast.warning(
+          inCartQty >= 5
+            ? "Guest orders are limited to 5 pairs per item (already reached in cart)"
+            : `Guest orders are limited to 5 pairs per item (you already have ${inCartQty} in cart)`,
+        );
+        return;
+      }
+      if (cartState.itemCount() + selectedQuantity > 10) {
+        toast.warning(
+          "Guest orders are limited to 10 pairs in total. Please sign in to place larger orders.",
+        );
+        return;
+      }
     }
 
     setAddingToCart(true);
