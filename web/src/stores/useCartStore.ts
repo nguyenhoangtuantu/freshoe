@@ -44,7 +44,6 @@ interface CartState {
   hasUnavailableItems: () => boolean;
   isEmpty: () => boolean;
   quantityOf: (productId: number | undefined, size: string) => number;
-  guestOrderItems: () => Array<{ productId: number; size: string; quantity: number }>;
 
   // ===== Guest mode =====
   addItemLocal: (
@@ -140,11 +139,6 @@ export const useCartStore = create<CartState>()(
       quantityOf: (productId, size) =>
         get().items().find((i) => i.productId === productId && i.size === size)
           ?.quantity || 0,
-
-      guestOrderItems: () =>
-        get()
-          .localItems.filter((i) => !i.unavailable)
-          .map(({ productId, size, quantity }) => ({ productId, size, quantity })),
 
       // ==================== GUEST MODE ====================
 

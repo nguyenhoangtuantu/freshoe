@@ -413,7 +413,7 @@ function LoginForm() {
           <p className="mt-6 text-center text-xs tracking-wide text-light-charcoal">
             Don&apos;t have an account?
             <Link
-              href="/register"
+              href={searchParams.get("redirect") === "/checkout" ? "/register?redirect=/checkout" : "/register"}
               className="ml-1 font-medium text-black underline hover:no-underline"
             >
               Create account

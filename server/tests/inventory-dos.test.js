@@ -34,56 +34,19 @@ async function run() {
 
   const client = new Client('dos-attacker');
 
-  section('1. Chặn gom hàng với số lượng bất thường (> 5 đôi/mẫu hoặc > 10 đôi/đơn)');
-  const excessiveQtyRes = await client.post('/api/orders/guest', {
-    items: [{ productId: v.productId, size: v.size, quantity: 50 }],
-    contact: { name: 'Gom Hang', email: testEmail, phone: '0912345678' },
-    shippingAddress: ADDRESS,
-    paymentMethod: 'cod',
-  });
-  check(
-    'Don hang guest so luong qua lon (> 5 doi/item hoac > 10 tong) phai bi chan',
-    excessiveQtyRes.status === 400 || excessiveQtyRes.status === 422,
-    excessiveQtyRes.data
-  );
-
-  section('2. Chặn spam tạo quá nhiều đơn hàng Pending (Flood Pending Orders)');
-  // Tao 3 don hang nho hop le
-  for (let i = 1; i <= 3; i++) {
-    const r = await client.post('/api/orders/guest', {
-      items: [{ productId: v.productId, size: v.size, quantity: 1 }],
-      contact: { name: 'Khach Normal', email: testEmail, phone: '0912345678' },
+  section('Anonymous requests cannot reserve stock');
+  for (const quantity of [50, 1, 1, 1, 1]) {
+    const response = await client.post('/api/orders/guest', {
+      items: [{ productId: v.productId, size: v.size, quantity }],
+      contact: { ...ADDRESS, email: testEmail },
       shippingAddress: ADDRESS,
       paymentMethod: 'cod',
     });
-    check(`Dat don thu ${i} hop le thanh cong -> 201`, r.status === 201, r.data);
+    check(`Reject anonymous quantity ${quantity}`, response.status === 401 && response.data.code === 'NO_TOKEN', response.data);
   }
-
-  // Dat don thu 4 trong khi 3 don cu van o trang thai pending
-  const fourthOrderRes = await client.post('/api/orders/guest', {
-    items: [{ productId: v.productId, size: v.size, quantity: 1 }],
-    contact: { name: 'Khach Normal', email: testEmail, phone: '0912345678' },
-    shippingAddress: ADDRESS,
-    paymentMethod: 'cod',
-  });
-  check(
-    'Dat don thu 4 khi da co 3 don pending phai bi CHAN voi TOO_MANY_PENDING_ORDERS',
-    fourthOrderRes.status === 400 && fourthOrderRes.data.code === 'TOO_MANY_PENDING_ORDERS',
-    fourthOrderRes.data
-  );
-
-  // Don dep test data
-  const user = await prisma.user.findUnique({ where: { email: testEmail } });
-  if (user) {
-    const orders = await prisma.order.findMany({ where: { userId: user.id }, select: { id: true } });
-    for (const o of orders) {
-      await prisma.orderItem.deleteMany({ where: { orderId: o.id } });
-      await prisma.order.delete({ where: { id: o.id } });
-      // Hoan lai stock
-      await prisma.productVariant.update({ where: { id: v.id }, data: { stock: { increment: 1 } } });
-    }
-    await prisma.user.delete({ where: { id: user.id } });
-  }
+  const after = await prisma.productVariant.findUnique({ where: { id: v.id } });
+  check('Stock unchanged', after.stock === v.stock);
+  check('No pending orders', await prisma.order.count({ where: { user: { email: testEmail } } }) === 0);
 }
 
 const app = require('../server');

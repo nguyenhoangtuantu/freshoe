@@ -95,13 +95,14 @@ export default function RegisterPage() {
       await cart.fetchCart();
 
       toast.success("Account created.");
-      router.push("/");
+      const checkout = new URLSearchParams(window.location.search).get("redirect") === "/checkout";
+      router.push(checkout ? "/checkout" : "/");
     } catch (e) {
       const code = getApiErrorCode(e);
       if (code === "OTP_REQUIRED") {
         setRequireOtp(true);
         setInfoMessage(
-          "Email này đã từng được dùng để đặt hàng vãng lai. Vui lòng nhập mã OTP đã được gửi đến email để kích hoạt tài khoản."
+          "Vui lòng nhập mã OTP đã gửi đến email để xác minh và kích hoạt tài khoản."
         );
         toast.warning("Vui lòng kiểm tra email để lấy mã OTP xác minh.");
       } else if (code === "INVALID_OTP") {

@@ -1,6 +1,7 @@
 "use client";
 
 // web/src/app/checkout/page.tsx — Thanh toán
+import RequireAuth from "@/components/layout/RequireAuth";
 // Port từ client/src/views/CheckoutView.vue
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -106,19 +107,15 @@ function FieldError({ error }: { error?: string }) {
 }
 
 export default function CheckoutPage() {
+  return <RequireAuth><CheckoutForm /></RequireAuth>;
+}
+
+function CheckoutForm() {
   const user = useAuthStore((s) => s.user);
-  const isLoggedIn = !!user;
-
-  // Guest phải chọn "continue as guest" trước khi form hiện ra.
-  // Người đã đăng nhập vào thẳng form.
-  const [guestConfirmed, setGuestConfirmed] = useState(false);
-  const showForm = isLoggedIn || guestConfirmed;
-
   const [mounted, setMounted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
-  const [guestEmail, setGuestEmail] = useState("");
 
   const [contact, setContact] = useState({ name: "", email: "", phone: "" });
   const [address, setAddress] = useState<Address>({
@@ -214,19 +211,6 @@ export default function CheckoutPage() {
     }
   }
 
-  function handleEmailChange(val: string) {
-    setContact((prev) => ({ ...prev, email: val }));
-    if (touched.email || errors.email) {
-      const err = validateField("email", val);
-      setErrors((prev) => {
-        const next = { ...prev };
-        if (err) next.email = err;
-        else delete next.email;
-        return next;
-      });
-    }
-  }
-
   function handleBlur(field: string, value: string) {
     setTouched((prev) => ({ ...prev, [field]: true }));
     const err = validateField(field, value);
@@ -276,7 +260,7 @@ export default function CheckoutPage() {
     const phoneErr = validateField("phone", phoneVal);
     if (phoneErr) errs.phone = phoneErr;
 
-    const emailVal = (isLoggedIn ? user?.email || contact.email : contact.email || "").trim();
+    const emailVal = (user?.email || "").trim();
     const emailErr = validateField("email", emailVal);
     if (emailErr) errs.email = emailErr;
 
@@ -351,7 +335,6 @@ export default function CheckoutPage() {
     const cart = useCartStore.getState();
     const recipientName = (address.name || contact.name || "").trim();
     const recipientPhone = (address.phone || contact.phone || "").trim();
-    const customerEmail = (isLoggedIn ? user?.email : contact.email)?.trim() || "";
 
     const payload = {
       shippingAddress: {
@@ -368,31 +351,10 @@ export default function CheckoutPage() {
     };
 
     try {
-      let data;
-      if (isLoggedIn) {
-        // Giỏ lấy từ DB nên không gửi items
-        ({ data } = await api.post("/orders", payload));
-      } else {
-        ({ data } = await api.post("/orders/guest", {
-          ...payload,
-          items: cart.guestOrderItems(),
-          contact: {
-            name: recipientName,
-            email: customerEmail,
-            phone: recipientPhone,
-          },
-        }));
-        setGuestEmail(data.guestEmail || customerEmail);
-      }
-
+      const { data } = await api.post("/orders", payload);
       setPlacedOrder(data.order);
 
-      // Sau khi đặt, giỏ đã được clear ở server (user) hoặc không cần nữa (guest)
-      if (isLoggedIn) {
-        await cart.fetchCart();
-      } else {
-        cart.clearLocalCart();
-      }
+      await cart.fetchCart();
       cart.clearCoupon();
 
       toast.success("Order placed.");
@@ -475,35 +437,10 @@ export default function CheckoutPage() {
             </div>
           </div>
 
-          {/* Guest: nhắc cách tra cứu đơn sau này */}
-          {!isLoggedIn && (
-            <div className="mb-6 rounded-[var(--radius)] bg-natural-white p-5 text-left text-sm">
-              <p className="mb-2 font-mono text-xs uppercase tracking-widest">
-                Keep this for order lookup
-              </p>
-              <p className="leading-relaxed text-light-charcoal">
-                Use order number{" "}
-                <span className="font-medium text-black">{placedOrder.orderNumber}</span> together
-                with <span className="font-medium text-black">{guestEmail}</span> to check its
-                status any time.
-              </p>
-              <p className="mt-2 text-light-charcoal">
-                Create an account with that same email and every past order shows up in your
-                history automatically.
-              </p>
-            </div>
-          )}
-
           <div className="flex flex-col justify-center gap-3 sm:flex-row">
-            {isLoggedIn ? (
-              <Link href={`/orders/${placedOrder.id}`} className="btn btn-secondary btn-large">
-                View Order
-              </Link>
-            ) : (
-              <Link href="/order-lookup" className="btn btn-secondary btn-large">
-                Track Order
-              </Link>
-            )}
+            <Link href={`/orders/${placedOrder.id}`} className="btn btn-secondary btn-large">
+              View Order
+            </Link>
             <Link href="/collection" className="btn btn-outline-black btn-large">
               Continue Shopping
             </Link>
@@ -538,37 +475,6 @@ export default function CheckoutPage() {
 
       {!mounted || snap.loading || snap.refreshing ? (
         <LoadingSpinner />
-      ) : !showForm ? (
-        /* ========== SIGN-IN NUDGE (OPTIONAL) ========== */
-        <div className="mx-auto max-w-lg">
-          <div className="rounded-[var(--radius)] bg-white p-8 text-center">
-            <h2 className="mb-2 font-serif text-xl">How would you like to continue?</h2>
-            <p className="mb-6 text-sm text-light-charcoal">
-              Sign in to save your order history and prefill your address — or check out right now
-              without an account.
-            </p>
-
-            <div className="grid gap-3">
-              <Link
-                href="/login?redirect=/checkout"
-                className="btn btn-secondary btn-large w-full"
-              >
-                Sign In to Save History
-              </Link>
-              <button
-                type="button"
-                className="btn btn-outline-black btn-large w-full"
-                onClick={() => setGuestConfirmed(true)}
-              >
-                Continue as Guest
-              </button>
-            </div>
-
-            <p className="mt-5 text-xs text-light-charcoal">
-              Guest orders can still be tracked with your order number and email.
-            </p>
-          </div>
-        </div>
       ) : (
         /* ========== CHECKOUT FORM ========== */
         <form noValidate className="grid grid-cols-1 gap-2.5 lg:grid-cols-3" onSubmit={submitOrder}>
@@ -636,10 +542,8 @@ export default function CheckoutPage() {
                     type="email"
                     className={fieldClass("email")}
                     placeholder="For invoice and order tracking"
-                    value={isLoggedIn ? (user?.email || contact.email) : contact.email}
-                    disabled={isLoggedIn}
-                    onChange={(e) => handleEmailChange(e.target.value)}
-                    onBlur={() => handleBlur("email", isLoggedIn ? (user?.email || "") : contact.email)}
+                    value={user?.email || ""}
+                    disabled
                   />
                   <p className="mt-1 text-[11px] text-light-charcoal">
                     Order confirmation, invoice, and tracking details will be sent to this email.
@@ -859,7 +763,7 @@ export default function CheckoutPage() {
 
               {snap.hasUnavailableItems && (
                 <div className="mt-4 rounded-xl bg-red/10 p-3 text-xs text-red">
-                  Some items in your cart are no longer available or exceed quantity limits (guests are limited to 5 pairs per item, 10 pairs total). Please review your cart before placing your order.
+                  Some items in your cart are no longer available or exceed quantity limits. Please review your cart before placing your order.
                 </div>
               )}
 

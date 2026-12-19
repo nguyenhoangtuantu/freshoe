@@ -2,7 +2,8 @@
 
 // web/src/app/product/[handle]/page.tsx — Trang chi tiết sản phẩm (PDP)
 // Port từ client/src/views/ProductView.vue
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { useCartStore } from "@/stores/useCartStore";
@@ -27,14 +28,30 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
   const addItem = useCartStore((s) => s.addItem);
   const addItemLocal = useCartStore((s) => s.addItemLocal);
 
-  const [product, setProduct] = useState<Product | null>(null);
-  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
-  const [reviews, setReviews] = useState<Review[]>([]);
-  const [reviewStats, setReviewStats] = useState({ averageRating: 0, totalReviews: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const [selectedSize, setSelectedSize] = useState("");
+  const detail = useQuery({
+    queryKey: ["catalog", "detail", handle],
+    queryFn: async () => {
+      const { data } = await api.get<{ product: Product; relatedProducts: Product[] }>(
+        `/products/${handle}`,
+      );
+      if (!data.product) throw new Error("Product not found");
+      return data;
+    },
+  });
+  const product = detail.data?.product;
+  const relatedProducts = detail.data?.relatedProducts ?? [];
+  const loading = detail.isPending;
+  const error = detail.isError ? getApiErrorMessage(detail.error, "Product not found") : "";
+  const checkingStock = !detail.isFetchedAfterMount || detail.isFetching;
+  const { data: reviewStats = { reviews: [], averageRating: 0, totalReviews: 0 } } = useQuery({
+    queryKey: ["reviews", product?.id],
+    enabled: !!product?.id,
+    queryFn: async () => (await api.get<{
+      reviews: Review[]; averageRating: number; totalReviews: number;
+    }>(`/reviews/${product?.id}`)).data,
+  });
+  const reviews = reviewStats.reviews ?? [];
+  const [chosenSize, setSelectedSize] = useState("");
   const [selectedQuantity] = useState(1);
   const [addingToCart, setAddingToCart] = useState(false);
   const [openPanel, setOpenPanel] = useState("description");
@@ -56,6 +73,7 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
     return Math.round((1 - price / compare) * 100);
   })();
 
+  const selectedSize = chosenSize || variants.find((v) => v.stock > 0)?.size || variants[0]?.size || "";
   const selectedVariant = variants.find((v) => v.size === selectedSize);
   const isOutOfStock = selectedVariant ? selectedVariant.stock <= 0 : false;
 
@@ -68,52 +86,13 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
       ? reviewStats.totalReviews
       : Number(product?.reviewCount || 0);
 
-  const fetchProduct = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const { data } = await api.get(`/products/${handle}`);
-      if (!data?.product) {
-        setError("Product not found");
-        return;
-      }
-
-      setProduct(data.product);
-      setRelatedProducts(data.relatedProducts || []);
-
-      // Tự chọn size còn hàng đầu tiên
-      const firstInStock = data.product.variants?.find((v: { stock: number }) => v.stock > 0);
-      if (firstInStock) setSelectedSize(firstInStock.size);
-      else if (data.product.variants?.length) setSelectedSize(data.product.variants[0].size);
-      else setSelectedSize("");
-
-      // Reviews là optional
-      if (data.product.id) {
-        try {
-          const reviewRes = await api.get(`/reviews/${data.product.id}`);
-          setReviews(reviewRes.data.reviews || []);
-          setReviewStats({
-            averageRating: reviewRes.data.averageRating || 0,
-            totalReviews: reviewRes.data.totalReviews || 0,
-          });
-        } catch {
-          /* reviews optional */
-        }
-      }
-    } catch (e) {
-      setError(getApiErrorMessage(e, "Product not found"));
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    setSelectedSize("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }, [handle]);
 
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    fetchProduct();
-  }, [fetchProduct]);
-
   async function addToCart() {
-    if (!product) return;
+    if (!product || checkingStock) return;
     if (!selectedSize) {
       toast.warning("Please select a size");
       return;
@@ -142,14 +121,14 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
       if (inCartQty + selectedQuantity > 5) {
         toast.warning(
           inCartQty >= 5
-            ? "Guest orders are limited to 5 pairs per item (already reached in cart)"
-            : `Guest orders are limited to 5 pairs per item (you already have ${inCartQty} in cart)`,
+            ? "Guest carts are limited to 5 pairs per item (already reached in cart)"
+            : `Guest carts are limited to 5 pairs per item (you already have ${inCartQty} in cart)`,
         );
         return;
       }
       if (cartState.itemCount() + selectedQuantity > 10) {
         toast.warning(
-          "Guest orders are limited to 10 pairs in total. Please sign in to place larger orders.",
+          "Guest carts are limited to 10 pairs in total. Please sign in to add more items.",
         );
         return;
       }
@@ -371,11 +350,11 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              disabled={addingToCart || isOutOfStock || variants.length === 0}
+              disabled={checkingStock || addingToCart || isOutOfStock || variants.length === 0}
               className="btn btn-secondary btn-large btn-add-to-cart"
               onClick={addToCart}
             >
-              {addingToCart
+              {checkingStock ? "Checking availability…" : addingToCart
                 ? "Adding…"
                 : isOutOfStock
                   ? "Sold Out"

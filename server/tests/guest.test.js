@@ -1,4 +1,4 @@
-// Test tich hop cho GUEST CHECKOUT — chay that qua HTTP + Supabase
+// Test tich hop cho CHECKOUT AUTH — chay that qua HTTP + Supabase
 const { Client, check, section, summary } = require('./helpers');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -28,122 +28,34 @@ async function main() {
   const v1 = await pickInStock(10);
   const stockBefore = v1.stock;
 
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: v1.productId, size: v1.size, quantity: 2 }],
-    contact: { name: 'Nguyen Van Khach', email: guestEmail, phone: '0911111111' },
-    shippingAddress: ADDRESS,
-    paymentMethod: 'cod',
+  for (const path of ['/api/orders', '/api/orders/guest']) {
+    const result = await guest.post(path, {
+      items: [{ productId: v1.productId, size: v1.size, quantity: 2 }],
+      contact: { ...ADDRESS, email: guestEmail },
+      shippingAddress: ADDRESS,
+    });
+    check(path + ' requires login', result.status === 401 && result.data.code === 'NO_TOKEN', result.data);
+  }
+  check('No guest account created', !(await prisma.user.findUnique({ where: { email: guestEmail } })));
+  const variant = await prisma.productVariant.findUnique({ where: { id: v1.id } });
+  check('Stock unchanged', variant.stock === stockBefore);
+
+  // Historical guest orders predate mandatory login.
+  const legacy = await prisma.user.create({
+    data: {
+      name: ADDRESS.name, email: guestEmail, isGuest: true,
+      orders: { create: [1, 2].map(n => ({
+        orderNumber: `OLD-${uniq}-${n}`, subtotal: 100, total: 100,
+        shippingAddress: JSON.stringify(ADDRESS),
+      })) },
+    },
   });
-  check('dat hang khach -> 201, KHONG can cookie dang nhap', r.status === 201, r.data);
-  check('khach KHONG nhan duoc cookie token (van la an danh)', !guest.cookies.has('token'), [...guest.cookies.keys()]);
-  const order1 = r.data.order;
-  check('tra ve guestEmail de FE nhac nho', r.data.guestEmail === guestEmail, r.data.guestEmail);
-  check('subtotal dung', order1.subtotal === Number(v1.product.price) * 2, order1);
-
-  const afterStock = (await prisma.productVariant.findUnique({ where: { id: v1.id } })).stock;
-  check('ton kho bi tru dung (giong het luong dang nhap)', afterStock === stockBefore - 2, { before: stockBefore, after: afterStock });
-
-  const guestUserRow = await prisma.user.findUnique({ where: { email: guestEmail } });
-  check('tao User voi isGuest=true', guestUserRow && guestUserRow.isGuest === true, guestUserRow);
-  check('User khach KHONG co password', guestUserRow && guestUserRow.password === null, guestUserRow);
-
-  // ---------------- KHACH MUA LAN 2 (cung email) -> gop chung lich su ----------------
-  section('Khach mua lan 2 -> gop vao cung 1 User');
-  const v2 = await pickInStock(10);
-
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: v2.productId, size: v2.size, quantity: 1 }],
-    contact: { name: 'Nguyen Van Khach', email: guestEmail, phone: '0911111111' },
-    shippingAddress: ADDRESS,
-  });
-  check('dat hang lan 2 -> 201', r.status === 201, r.data);
-
-  const orderCount = await prisma.order.count({ where: { userId: guestUserRow.id } });
-  check('ca 2 don deu gan vao CUNG 1 User (lich su gop chung)', orderCount === 2, { orderCount, userId: guestUserRow.id });
-
-  // ---------------- VALIDATION ----------------
-  section('Validation dat hang khach');
-
-  r = await guest.post('/api/orders/guest', {
-    items: [],
-    contact: { name: 'X', email: 'a@b.com', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('gio hang rong -> 422', r.status === 422, r.data);
-
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: v1.productId, size: v1.size, quantity: 1 }],
-    contact: { name: 'X', email: 'khong-phai-email', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('email sai dinh dang -> 422', r.status === 422, r.data);
-
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: v1.productId, size: v1.size, quantity: 1 }],
-    contact: { name: 'X', email: 'a@b.com', phone: '090' },
-    shippingAddress: { name: 'X' },
-  });
-  check('thieu truong dia chi -> 422', r.status === 422, r.data);
-
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: 999999, size: '9', quantity: 1 }],
-    contact: { name: 'X', email: 'khongco' + uniq + '@t.com', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('SP khong ton tai -> 404', r.status === 404, r.data);
-
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: v1.productId, size: v1.size, quantity: 999 }],
-    contact: { name: 'X', email: 'khongco2' + uniq + '@t.com', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('quantity phi ly -> 422 (chan o tang validate)', r.status === 422, r.data);
-
-  const vSmall = await prisma.productVariant.findFirst({ where: { product: { isActive: true } }, orderBy: { id: 'asc' } });
-  await prisma.productVariant.update({ where: { id: vSmall.id }, data: { stock: 1 } });
-  r = await guest.post('/api/orders/guest', {
-    items: [{ productId: vSmall.productId, size: vSmall.size, quantity: 5 }],
-    contact: { name: 'X', email: 'khongco3' + uniq + '@t.com', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('vuot ton kho that -> 400 OUT_OF_STOCK', r.status === 400 && r.data.code === 'OUT_OF_STOCK', r.data);
-
-  const v3 = await pickInStock(10);
-  r = await guest.post('/api/orders/guest', {
-    items: [
-      { productId: v3.productId, size: v3.size, quantity: 1 },
-      { productId: v3.productId, size: v3.size, quantity: 2 },
-    ],
-    contact: { name: 'X', email: 'gop' + uniq + '@t.com', phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('gop 2 dong trung productId+size -> 201', r.status === 201, r.data);
-  check('gop dung thanh 1 dong voi qty=3', r.data.order.items.length === 1 && r.data.order.items[0].quantity === 3, r.data.order.items);
-
-  await runEmailConflict(guest, guestEmail);
-}
-
-async function runEmailConflict(guest, guestEmail) {
-  section('Email da co tai khoan that -> tu choi guest checkout');
-
-  const realUser = new Client('real');
-  const realEmail = 'real' + uniq + '@t.com';
-  const reg1 = await realUser.post('/api/auth/register', { name: 'Nguoi That', email: realEmail, password: 'matkhau123' });
-  const otp1 = reg1.data.details?.debugOtp;
-  await realUser.post('/api/auth/register', { name: 'Nguoi That', email: realEmail, password: 'matkhau123', otp: otp1 });
-
-  const v = await pickInStock(10);
-  const r = await new Client('attacker').post('/api/orders/guest', {
-    items: [{ productId: v.productId, size: v.size, quantity: 1 }],
-    contact: { name: 'Gia Mao', email: realEmail, phone: '090' },
-    shippingAddress: ADDRESS,
-  });
-  check('checkout guest bang email nguoi that -> 409 EMAIL_HAS_ACCOUNT', r.status === 409 && r.data.code === 'EMAIL_HAS_ACCOUNT', r.data);
-
-  const realUserOrders = await prisma.order.count({ where: { user: { email: realEmail } } });
-  check('KHONG co don la nao bi gan vao tai khoan that', realUserOrders === 0, { realUserOrders });
-
-  await runLookup(guestEmail);
+  try {
+    await runLookup(guestEmail);
+  } finally {
+    await prisma.order.deleteMany({ where: { userId: legacy.id } });
+    await prisma.user.delete({ where: { id: legacy.id } });
+  }
 }
 
 async function runLookup(guestEmail) {
@@ -156,7 +68,7 @@ async function runLookup(guestEmail) {
   let r = await anon.get('/api/orders/lookup?orderNumber=' + encodeURIComponent(anOrder.orderNumber) + '&email=' + encodeURIComponent(guestEmail));
   check('tra cuu dung ma + dung email -> 200', r.status === 200, r.data);
   check('tra ve dung don', r.data.order && r.data.order.orderNumber === anOrder.orderNumber, r.data);
-  check('KHONG lo user.id/name', !r.data.order.user, r.data.order);
+  check('KHONG lo user.id/name', r.data.order && !r.data.order.user, r.data.order);
 
   r = await anon.get('/api/orders/lookup?orderNumber=' + encodeURIComponent(anOrder.orderNumber) + '&email=sai@email.com');
   check('sai email -> 404', r.status === 404, r.data);

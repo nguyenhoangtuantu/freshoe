@@ -30,13 +30,13 @@ async function pickInStock(minStock) {
     }),
   ]);
 
-  check('ca 2 request deu thanh cong (khong crash vi unique constraint)', r1.status === 201 && r2.status === 201, { s1: r1.status, s2: r2.status, d1: r1.data, d2: r2.data });
+  check('Both requests require login', [r1, r2].every(r => r.status === 401 && r.data.code === 'NO_TOKEN'), [r1, r2]);
 
   const users = await prisma.user.findMany({ where: { email: sameNewEmail } });
-  check('CHI 1 User duy nhat duoc tao (khong nhan doi)', users.length === 1, { count: users.length });
+  check('No guest created', users.length === 0);
 
   const orderCount = await prisma.order.count({ where: { user: { email: sameNewEmail } } });
-  check('ca 2 don deu gan vao dung 1 User do', orderCount === 2, { orderCount });
+  check('No orders created', orderCount === 0);
 
   process.exit(summary() ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(2); }).finally(() => prisma.$disconnect());

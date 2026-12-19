@@ -7,14 +7,14 @@
 // trên grid sản phẩm. Kết quả cập nhật khi gõ; hộp trống thì grid hiện sản phẩm
 // featured thay vì trang trắng. ?q= trong URL là source of truth, nên một lần
 // tìm kiếm sống qua reload và share được.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import api from "@/lib/api";
+import { useHydratedData, useProducts } from "@/lib/catalog";
 import ProductCard from "@/components/product/ProductCard";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import Pagination from "@/components/ui/Pagination";
-import type { Pagination as PaginationMeta, Product } from "@/lib/types";
+import type { Pagination as PaginationMeta } from "@/lib/types";
 
 const EMPTY_PAGINATION: PaginationMeta = { page: 1, limit: 12, total: 0, totalPages: 1 };
 
@@ -25,39 +25,13 @@ export default function SearchBrowser() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(term);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION);
   const [currentPage, setCurrentPage] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  // Mỗi lần ngừng gõ là 1 request; response chậm về sau request mới hơn
-  // sẽ bị bỏ để grid không bao giờ hiện kết quả của term cũ.
-  const latestRequest = useRef(0);
-
-  const fetchProducts = useCallback(async () => {
-    const id = ++latestRequest.current;
-    setLoading(true);
-    setError("");
-    try {
-      const params: Record<string, string | number> = {
-        sort: "featured",
-        page: currentPage,
-        limit: 12,
-      };
-      if (term) params.q = term;
-      const { data } = await api.get("/products", { params });
-      if (id !== latestRequest.current) return;
-      setProducts(data.products || []);
-      setPagination(data.pagination || EMPTY_PAGINATION);
-    } catch (err) {
-      if (id !== latestRequest.current) return;
-      setError("Search is unavailable right now. Please try again.");
-      console.error("Search failed:", err);
-    } finally {
-      if (id === latestRequest.current) setLoading(false);
-    }
-  }, [currentPage, term]);
+  const query = useProducts({ sort: "featured", page: currentPage, limit: 12, q: term || undefined });
+  const data = useHydratedData(query.data);
+  const products = data?.products ?? [];
+  const pagination = data?.pagination ?? EMPTY_PAGINATION;
+  const loading = !data && !query.isError;
+  const error = query.isLoadingError ? "Search is unavailable right now. Please try again." : "";
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -68,10 +42,6 @@ export default function SearchBrowser() {
     setDraft(term);
     setCurrentPage(1);
   }, [term]);
-
-  useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
 
   // Debounce 300ms rồi ghi q vào URL
   useEffect(() => {
@@ -153,7 +123,7 @@ export default function SearchBrowser() {
             <button
               type="button"
               className="btn btn-outline-black mx-auto mt-4"
-              onClick={fetchProducts}
+              onClick={() => query.refetch()}
             >
               Try Again
             </button>

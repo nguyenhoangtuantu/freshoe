@@ -3,14 +3,16 @@
 // web/src/app/collection/CollectionBrowser.tsx
 // Port từ client/src/views/CollectionView.vue
 // Dùng chung cho /collection và /collection/[slug] (mens, womens).
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import api from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { useHydratedData, useProducts } from "@/lib/catalog";
 import ProductCard from "@/components/product/ProductCard";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import Pagination from "@/components/ui/Pagination";
-import type { FilterOptions, Pagination as PaginationMeta, Product } from "@/lib/types";
+import type { FilterOptions, Pagination as PaginationMeta } from "@/lib/types";
 
 const SORT_OPTIONS = [
   { value: "featured", label: "Featured" },
@@ -30,19 +32,13 @@ function formatGender(val: string) {
 
 export default function CollectionBrowser({ slug }: { slug?: string }) {
   const searchParams = useSearchParams();
+  return <CollectionResults key={JSON.stringify([slug, searchParams.toString()])} slug={slug} />;
+}
+
+function CollectionResults({ slug }: { slug?: string }) {
+  const searchParams = useSearchParams();
   const categoryParam = searchParams.get("category");
   const qParam = searchParams.get("q");
-
-  const [products, setProducts] = useState<Product[]>([]);
-  const [pagination, setPagination] = useState<PaginationMeta>(EMPTY_PAGINATION);
-  const [filterOptions, setFilterOptions] = useState<FilterOptions>({
-    genders: [],
-    materials: [],
-    hues: [],
-    priceRange: { min: 0, max: 0 },
-  });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
 
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState(qParam || "");
@@ -61,76 +57,37 @@ export default function CollectionBrowser({ slug }: { slug?: string }) {
         ? "Made from natural materials and built for all-day wear, wherever the day takes you."
         : "Every shoe we make, from runners to loungers, in one place.";
 
+  const [term, setTerm] = useState(searchQuery);
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(searchQuery), searchQuery ? 400 : 0);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const query = useProducts({
+    page: currentPage,
+    limit: 12,
+    sort: selectedSort,
+    gender: slug === "mens" || slug === "womens" ? slug : selectedGenders.join(",") || undefined,
+    material: selectedMaterials.join(",") || undefined,
+    q: term.trim() || undefined,
+    category: categoryParam || undefined,
+  });
+  const data = useHydratedData(query.data);
+  const products = data?.products ?? [];
+  const pagination = data?.pagination ?? EMPTY_PAGINATION;
+  const loading = !data && !query.isError;
+  const error = query.isLoadingError ? "Failed to load products. Please try again later." : "";
   const activeFilterCount = selectedGenders.length + selectedMaterials.length;
   const heroImage = products[0]?.images?.[0]?.url || "";
 
-  const fetchProducts = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const params: Record<string, string | number> = {
-        page: currentPage,
-        limit: 12,
-        sort: selectedSort,
-      };
+  const filters = useQuery({
+    queryKey: ["catalog", "filters"],
+    queryFn: async () => (await api.get<FilterOptions>("/products/filters/options")).data,
+  });
 
-      if (slug === "mens" || slug === "womens") {
-        params.gender = slug;
-      } else if (selectedGenders.length > 0) {
-        params.gender = selectedGenders.join(",");
-      }
-
-      if (selectedMaterials.length > 0) params.material = selectedMaterials.join(",");
-      if (searchQuery.trim()) params.q = searchQuery.trim();
-      if (categoryParam) params.category = categoryParam;
-
-      const { data } = await api.get("/products", { params });
-      setProducts(data.products || []);
-      setPagination(data.pagination || EMPTY_PAGINATION);
-    } catch (err) {
-      setError("Failed to load products. Please try again later.");
-      console.error("Error fetching products:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [currentPage, selectedSort, slug, selectedGenders, selectedMaterials, searchQuery, categoryParam]);
-
-  // Filter options chỉ cần load 1 lần
-  useEffect(() => {
-    (async () => {
-      try {
-        const { data } = await api.get("/products/filters/options");
-        setFilterOptions({
-          genders: data.genders || [],
-          materials: data.materials || [],
-          hues: data.hues || [],
-          priceRange: data.priceRange || { min: 0, max: 0 },
-        });
-      } catch (err) {
-        console.error("Failed to load filter options:", err);
-      }
-    })();
-  }, []);
-
-  // Đổi collection (mens/womens/all) -> reset toàn bộ filter
-  const isFirstRun = useRef(true);
-  useEffect(() => {
-    if (isFirstRun.current) {
-      isFirstRun.current = false;
-      return;
-    }
-    setCurrentPage(1);
-    setSelectedGenders([]);
-    setSelectedMaterials([]);
-    setSearchQuery("");
-    setSelectedSort("featured");
-  }, [slug]);
-
-  // Debounce search 400ms, các filter khác fetch ngay
-  useEffect(() => {
-    const t = setTimeout(fetchProducts, searchQuery ? 400 : 0);
-    return () => clearTimeout(t);
-  }, [fetchProducts, searchQuery]);
+  const filterOptions = useHydratedData(filters.data) ?? {
+    genders: [], materials: [], hues: [], priceRange: { min: 0, max: 0 },
+  };
 
   function toggleGender(value: string) {
     setSelectedGenders((prev) =>
@@ -416,7 +373,7 @@ export default function CollectionBrowser({ slug }: { slug?: string }) {
       ) : error ? (
         <div className="rounded-[var(--radius)] bg-white px-4 py-16 text-center">
           <p className="text-sm tracking-wide text-red">{error}</p>
-          <button type="button" className="btn btn-outline-black mx-auto mt-4" onClick={fetchProducts}>
+          <button type="button" className="btn btn-outline-black mx-auto mt-4" onClick={() => query.refetch()}>
             Try Again
           </button>
         </div>

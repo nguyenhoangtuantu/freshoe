@@ -1,3 +1,4 @@
+import CatalogProvider from "@/components/layout/CatalogProvider";
 // web/src/app/layout.tsx
 // Port từ client/index.html + client/src/App.vue
 import type { Metadata } from "next";
@@ -52,7 +53,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="flex min-h-screen flex-col">
             <GlobalBanner />
             <AppHeader />
-            <main className="flex-1">{children}</main>
+            <main className="flex-1">
+              <CatalogProvider>{children}</CatalogProvider>
+            </main>
             <AppFooter />
             <ToastContainer />
           </div>

@@ -166,12 +166,10 @@ export interface Order {
   createdAt: string;
 }
 
-/** Payload gửi lên POST /api/orders và /api/orders/guest */
+/** Payload gửi lên POST /api/orders */
 export interface OrderPayload {
   shippingAddress: Address;
   paymentMethod: PaymentMethod;
   couponCode?: string;
   note?: string;
-  items?: Array<{ productId: number; size: string; quantity: number }>;
-  contact?: { name: string; email: string; phone: string };
 }

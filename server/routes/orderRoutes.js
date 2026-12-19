@@ -8,7 +8,6 @@ const c = require('../controllers/orderController');
 
 const router = express.Router();
 
-// Dung chung cho ca dat hang thuong (POST /) va dat hang khach (POST /guest)
 const orderBodyValidators = [
   body('shippingAddress').isObject().withMessage('Thieu dia chi giao hang'),
   body('shippingAddress.name').trim().notEmpty().withMessage('Vui long nhap ten nguoi nhan'),
@@ -25,31 +24,6 @@ const orderBodyValidators = [
   body('note').optional({ values: 'falsy' }).trim().isLength({ max: 500 }),
   body('captchaToken').optional().trim(),
 ];
-
-// ============================================================
-// [GUEST CHECKOUT] Khong can dang nhap — PHAI dat TRUOC router.use(auth) ben duoi,
-// vi router.use(auth) ap dung cho MOI route duoc khai bao SAU no trong file nay.
-// ============================================================
-
-// POST /api/orders/guest — dat hang khong dang nhap. Gio hang gui thang trong body.items
-// [SECURITY: INVENTORY DOS DEFENSE] Ap dung orderLimiter + gioi han so luong toi da cho khach vang lai
-router.post(
-  '/guest',
-  orderLimiter,
-  [
-    body('items').isArray({ min: 1, max: 10 }).withMessage('Gio hang khach vang lai toi da 10 mat hang'),
-    body('items.*.productId').isInt({ min: 1 }).withMessage('productId khong hop le').toInt(),
-    body('items.*.size').trim().notEmpty().withMessage('Thieu size'),
-    body('items.*.quantity').isInt({ min: 1, max: 5 }).withMessage('So luong tu 1 den 5 doi moi mau cho khach vang lai').toInt(),
-    body('contact').isObject().withMessage('Thieu thong tin lien he'),
-    body('contact.name').trim().notEmpty().withMessage('Vui long nhap ho ten').isLength({ max: 100 }),
-    body('contact.email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
-    body('contact.phone').trim().notEmpty().withMessage('Vui long nhap so dien thoai').isLength({ max: 20 }),
-    ...orderBodyValidators,
-  ],
-  validate,
-  c.createGuestOrder
-);
 
 // GET /api/orders/lookup?orderNumber=...&email=... — tra cuu 1 don khong can dang nhap
 // Dat TRUOC "/:id" cua nhanh da-dang-nhap ben duoi de khong bi hieu nham "lookup" la 1 order id.

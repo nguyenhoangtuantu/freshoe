@@ -75,8 +75,8 @@ async function run() {
   });
 
   check(
-    'Guest Checkout dung coupon phai bi CHAN voi COUPON_REQUIRES_LOGIN',
-    guest1Res.status === 400 && guest1Res.data.code === 'COUPON_REQUIRES_LOGIN',
+    'Guest Checkout dung coupon phai bi CHAN voi NO_TOKEN',
+    guest1Res.status === 401 && guest1Res.data.code === 'NO_TOKEN',
     guest1Res.data
   );
 
@@ -94,8 +94,8 @@ async function run() {
   });
 
   check(
-    'Guest Checkout voi email ao khac van bi CHAN voi COUPON_REQUIRES_LOGIN',
-    guest2Res.status === 400 && guest2Res.data.code === 'COUPON_REQUIRES_LOGIN',
+    'Guest Checkout voi email ao khac van bi CHAN voi NO_TOKEN',
+    guest2Res.status === 401 && guest2Res.data.code === 'NO_TOKEN',
     guest2Res.data
   );
 

@@ -44,7 +44,7 @@ function toLine(i: CartItem, isGuest = false): Line {
     if (stock !== null && stock < quantity)
       return `Only ${stock} left in size ${i.size}`;
     if ((isGuest || !db) && quantity > 5)
-      return "Guest orders are limited to 5 pairs per item";
+      return "Guest carts are limited to 5 pairs per item";
     return "";
   })();
 
@@ -141,7 +141,7 @@ export default function CartPage() {
         return;
       }
       if (snap.isGuest && next > 5) {
-        toast.warning("Guest orders are limited to 5 pairs per item");
+        toast.warning("Guest carts are limited to 5 pairs per item");
         return;
       }
     }
@@ -188,15 +188,15 @@ export default function CartPage() {
   function goToCheckout() {
     if (snap.hasUnavailableItems) {
       if (snap.isGuest && snap.lines.some((l) => l.quantity > 5)) {
-        toast.error("Guest orders are limited to 5 pairs per item");
+        toast.error("Guest carts are limited to 5 pairs per item");
       } else if (snap.isGuest && snap.itemCount > 10) {
-        toast.error("Guest orders are limited to 10 pairs in total");
+        toast.error("Guest carts are limited to 10 pairs in total");
       } else {
         toast.error("Some items are sold out or over the available stock");
       }
       return;
     }
-    router.push("/checkout");
+    router.push(snap.isGuest ? "/login?redirect=/checkout" : "/checkout");
   }
 
   return (
@@ -226,7 +226,7 @@ export default function CartPage() {
           <div className="grid content-start gap-2.5 lg:col-span-2">
             {snap.isGuest && snap.itemCount > 10 && (
               <div className="rounded-xl border border-red/20 bg-red/5 p-3 text-xs text-red">
-                Guest orders are limited to 10 pairs in total (currently {snap.itemCount}). Please reduce items or{" "}
+                Guest carts are limited to 10 pairs in total (currently {snap.itemCount}). Please reduce items or{" "}
                 <Link
                   href="/login?redirect=/cart"
                   className="font-medium underline hover:text-black"
@@ -486,15 +486,15 @@ export default function CartPage() {
                 className="btn btn-secondary btn-large mt-5 w-full"
                 onClick={goToCheckout}
               >
-                Checkout
+                {snap.isGuest ? "Sign in to checkout" : "Checkout"}
               </button>
 
               {snap.hasUnavailableItems && (
                 <p className="mt-3 text-center text-xs text-red">
                   {snap.isGuest && snap.lines.some((l) => l.quantity > 5)
-                    ? "Guest orders are limited to 5 pairs per item. Please adjust quantities to continue."
+                    ? "Guest carts are limited to 5 pairs per item. Please adjust quantities to continue."
                     : snap.isGuest && snap.itemCount > 10
-                    ? "Guest orders are limited to 10 total pairs. Please reduce total items to continue."
+                    ? "Guest carts are limited to 10 total pairs. Please reduce total items to continue."
                     : "Fix the sold-out or over-stock items to continue."}
                 </p>
               )}

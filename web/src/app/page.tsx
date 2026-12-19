@@ -10,12 +10,14 @@
 //      title là pill outline trắng, CTA hiện khi hover
 //   3. product carousel — thanh tab mono uppercase, nút nav tròn,
 //      slide 300px với gutter 10px
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import Link from "next/link";
 import api from "@/lib/api";
 import ProductCard from "@/components/product/ProductCard";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
-import type { Category, Product } from "@/lib/types";
+import { useQuery } from "@tanstack/react-query";
+import { useProducts } from "@/lib/catalog";
+import type { Category } from "@/lib/types";
 
 import heroDesktop from "@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Desktop_16x9-3.webp";
 import heroMobile from "@/assets/banners/26Q1_DasherNZ_Site_Homepage_Hero_Mobile_9x16_2.webp";
@@ -37,27 +39,13 @@ const PROMO_CARDS = [
 ];
 
 export default function HomePage() {
-  const [featuredProducts, setFeaturedProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
   const trackRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const [productsRes, categoriesRes] = await Promise.all([
-          api.get("/products", { params: { featured: true, limit: 12 } }),
-          api.get("/categories"),
-        ]);
-        setFeaturedProducts(productsRes.data.products || []);
-        setCategories(categoriesRes.data.categories || []);
-      } catch (err) {
-        console.error("Failed to load homepage data:", err);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, []);
+  const { data, isPending: loading } = useProducts({ featured: true, limit: 12 });
+  const featuredProducts = data?.products ?? [];
+  const { data: categories = [] } = useQuery({
+    queryKey: ["catalog", "categories"],
+    queryFn: async () => (await api.get<{ categories: Category[] }>("/categories")).data.categories,
+  });
 
   const tiles = categories.slice(0, 4).map((cat, i) => ({
     ...cat,
