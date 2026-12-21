@@ -71,7 +71,6 @@ exports.register = asyncHandler(async (req, res) => {
       {
         requireOtp: true,
         expiresInSeconds: otpResult?.expiresInSeconds,
-        debugOtp: otpResult?.debugOtp,
       }
     );
   }
@@ -156,21 +155,28 @@ exports.forgotPassword = asyncHandler(async (req, res) => {
     );
   }
 
-  const result = await otpService.generateAndSaveOtp(normalizedEmail, 'reset_password');
+  await otpService.generateAndSaveOtp(normalizedEmail, 'reset_password');
 
   res.json({
     status: 'ok',
     message: 'Ma OTP dat lai mat khau da duoc gui toi email cua ban',
     details: {
       expiresInMinutes: 10,
-      debugOtp: result.debugOtp,
     },
   });
 });
 
+exports.verifyResetOtp = asyncHandler(async (req, res) => {
+  const { email, otp } = req.body;
+  const result = await otpService.verifyOtp(email, otp, 'reset_password');
+  if (!result.valid) throw ApiError.badRequest(result.message, result.code);
+  res.set('Cache-Control', 'no-store');
+  res.json({ resetToken: result.resetToken });
+});
+
 // POST /api/auth/reset-password
 exports.resetPassword = asyncHandler(async (req, res) => {
-  const { email, otp, newPassword } = req.body;
+  const { email, resetToken, newPassword } = req.body;
   const normalizedEmail = email.toLowerCase().trim();
 
   const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
@@ -178,15 +184,20 @@ exports.resetPassword = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Yeu cau dat lai mat khau khong hop le', 'INVALID_REQUEST');
   }
 
-  const verification = await otpService.verifyOtp(normalizedEmail, otp, 'reset_password');
-  if (!verification.valid) {
-    throw ApiError.badRequest(verification.message, verification.code);
-  }
-
-  const hashedPassword = await bcrypt.hash(newPassword, 10);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { password: hashedPassword },
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.emailOtp.deleteMany({
+      where: {
+        email: normalizedEmail,
+        purpose: 'reset_password',
+        otpHash: 'reset:' + otpService.hashOtp(resetToken),
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (!count) {
+      throw ApiError.badRequest('Phien dat lai mat khau khong hop le hoac da het han.', 'INVALID_RESET_TOKEN');
+    }
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await tx.user.update({ where: { id: user.id }, data: { password: hashedPassword } });
   });
 
   res.json({

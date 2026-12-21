@@ -7,6 +7,7 @@ const c = require('../controllers/reviewController');
 
 const router = express.Router();
 
+router.get('/:productId/access', auth, param('productId').isInt({ min: 1 }).toInt(), validate, c.access);
 router.get('/:productId', [param('productId').isInt({ min: 1 }).toInt()], validate, c.listByProduct);
 
 router.post(

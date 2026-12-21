@@ -54,6 +54,9 @@ Backend có sẵn bộ test tích hợp chạy thật qua HTTP với Postgres th
 | Method | Path | Auth | Ghi chú |
 |--------|------|------|---------|
 | POST | `/register` | – | 5 req/15 phút/IP. Trả `{user}`, token nằm trong cookie |
+| POST | `/forgot-password` | – | Yêu cầu mã đặt lại mật khẩu theo email. |
+| POST | `/verify-reset-otp` | – | `{email, otp}` → `resetToken` dùng một lần trong 10 phút |
+| POST | `/reset-password` | – | `{email, resetToken, newPassword}` |
 | POST | `/login` | – | 10 req/15 phút/IP (lần đăng nhập đúng không bị tính) |
 | GET | `/me` | ✔ | Dùng cho `fetchProfile()` lúc app khởi động |
 | POST | `/logout` | – | Xoá cả `token` lẫn `csrf_token` |
@@ -108,6 +111,7 @@ GET    /dashboard
 GET    /products              POST   /products
 GET    /products/:id          PUT    /products/:id
 DELETE /products/:id          PUT    /products/:id/stock
+DELETE /products/:id/permanent
 GET    /orders                GET    /orders/:id
 PUT    /orders/:id/status
 GET    /users
@@ -158,6 +162,8 @@ Với `Serializable`, khi nhiều đơn cùng tranh một dòng tồn kho, Postg
 **Tính tiền bằng `Prisma.Decimal`**, không dùng float.
 
 **Soft delete**: `DELETE /api/admin/products/:id` chỉ set `isActive = false` và dọn sản phẩm đó khỏi giỏ hàng của mọi người.
+
+Bán lại bằng `PUT /api/admin/products/:id` với `{"isActive":true}`. Xóa vĩnh viễn bằng `DELETE /api/admin/products/:id/permanent`. Đơn hàng cũ giữ thông tin tại thời điểm mua.
 
 ## Guest checkout
 

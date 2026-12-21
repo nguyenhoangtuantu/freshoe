@@ -14,7 +14,7 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { useCartStore } from "@/stores/useCartStore";
 
 const NAV_LINKS = [
-  { label: "New Arrivals", href: "/collection", key: "new-arrivals" },
+  { label: "New Arrivals", href: "/collection?sort=newest", key: "new-arrivals" },
   { label: "Shop All", href: "/collection", key: "shop-all" },
   { label: "Men", href: "/collection/mens", key: "men" },
   { label: "Women", href: "/collection/womens", key: "women" },

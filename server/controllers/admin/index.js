@@ -20,6 +20,7 @@ module.exports = {
   createProduct: product.createProduct,
   updateProduct: product.updateProduct,
   deleteProduct: product.deleteProduct,
+  deleteProductPermanently: product.deleteProductPermanently,
   updateStock: product.updateStock,
 
   // -------- Categories --------

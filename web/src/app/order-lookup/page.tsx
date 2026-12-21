@@ -5,7 +5,6 @@
 // 1. Tra cứu tất cả đơn hàng qua Magic Link Email (Khuyên dùng - Không cần nhớ mã đơn)
 // 2. Tra cứu 1 đơn hàng cụ thể bằng Mã đơn + Email (Truyền thống)
 import { useState } from "react";
-import Link from "next/link";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { formatPrice, formatDate, formatAddress, paymentMethodLabel } from "@/lib/format";
 import OrderStatusBadge from "@/components/order/OrderStatusBadge";
@@ -21,7 +20,6 @@ export default function OrderLookupPage() {
   const [magicSent, setMagicSent] = useState<{
     email: string;
     message: string;
-    debugToken?: string;
   } | null>(null);
 
   // Mode 2: Single Order Lookup
@@ -41,7 +39,6 @@ export default function OrderLookupPage() {
       setMagicSent({
         email: magicEmail.trim(),
         message: data.message || "We sent a secure link to your email.",
-        debugToken: data.details?.debugToken,
       });
     } catch (err) {
       setMagicError(
@@ -137,24 +134,6 @@ export default function OrderLookupPage() {
               <p className="mb-6 text-xs text-light-charcoal">
                 The link is valid for <strong>15 minutes</strong> for your security. Check your spam folder if you do not see it in a few moments.
               </p>
-
-              {/* Dev mode helper */}
-              {magicSent.debugToken && (
-                <div className="mb-6 rounded-xl bg-natural-white-25 p-4 border border-dashed border-stroke text-xs text-left">
-                  <p className="font-semibold text-black mb-1">
-                    [Local Dev Mode Detected]
-                  </p>
-                  <p className="text-light-charcoal mb-3">
-                    SMTP server is optional in local development. You can click directly to open your orders:
-                  </p>
-                  <Link
-                    href={`/orders/guest-track?token=${magicSent.debugToken}`}
-                    className="btn btn-primary btn-sm inline-block"
-                  >
-                    View Orders Immediately →
-                  </Link>
-                </div>
-              )}
 
               <button
                 type="button"

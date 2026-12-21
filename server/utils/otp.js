@@ -74,8 +74,6 @@ async function generateAndSaveOtp(email, purpose = 'guest_upgrade') {
   return {
     success: true,
     expiresInSeconds: Math.floor(OTP_EXPIRY_MS / 1000),
-    // De tien test & dev tren local
-    debugOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
   };
 }
 
@@ -99,7 +97,7 @@ async function verifyOtp(email, otp, purpose = 'registration') {
     });
   }
 
-  if (!record) {
+  if (!record || record.otpHash.startsWith("reset:")) {
     return {
       valid: false,
       code: 'NO_OTP',
@@ -110,7 +108,7 @@ async function verifyOtp(email, otp, purpose = 'registration') {
   const now = new Date();
   if (new Date(record.expiresAt) < now) {
     await prisma.emailOtp.delete({
-      where: { id: record.id },
+      where: { id: record.id, otpHash: record.otpHash },
     }).catch(() => {});
     return {
       valid: false,
@@ -121,7 +119,7 @@ async function verifyOtp(email, otp, purpose = 'registration') {
 
   if (record.attempts >= MAX_ATTEMPTS) {
     await prisma.emailOtp.delete({
-      where: { id: record.id },
+      where: { id: record.id, otpHash: record.otpHash },
     }).catch(() => {});
     return {
       valid: false,
@@ -136,7 +134,7 @@ async function verifyOtp(email, otp, purpose = 'registration') {
   if (!isMatch) {
     const remaining = MAX_ATTEMPTS - (record.attempts + 1);
     await prisma.emailOtp.update({
-      where: { id: record.id },
+      where: { id: record.id, otpHash: record.otpHash },
       data: { attempts: { increment: 1 } },
     });
     return {
@@ -146,6 +144,23 @@ async function verifyOtp(email, otp, purpose = 'registration') {
         ? `Ma OTP khong dung. Ban con ${remaining} lan thu.`
         : 'Ma OTP khong dung va da bi khoa.',
     };
+  }
+
+  if (purpose === 'reset_password') {
+    // Replace the OTP atomically. A resend overwrites this same row.
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const { count } = await prisma.emailOtp.updateMany({
+      where: {
+        id: record.id, otpHash: record.otpHash,
+        expiresAt: { gt: new Date() }, attempts: { lt: MAX_ATTEMPTS },
+      },
+      data: {
+        otpHash: 'reset:' + hashOtp(resetToken),
+        expiresAt: new Date(Date.now() + OTP_EXPIRY_MS),
+      },
+    });
+    if (!count) return { valid: false, code: 'INVALID_OTP', message: 'Ma OTP khong con hop le.' };
+    return { valid: true, resetToken };
   }
 
   // OTP hop le -> XOA NGAY de chong Replay Attack (su dung lai ma cu)
@@ -213,8 +228,6 @@ async function generateAndSaveMagicLink(email, clientUrl = 'http://localhost:300
 
   return {
     expiresInSeconds: Math.floor(MAGIC_LINK_EXPIRY_MS / 1000),
-    magicLink,
-    debugToken: process.env.NODE_ENV !== 'production' ? token : undefined,
   };
 }
 
@@ -259,6 +272,7 @@ async function verifyMagicLink(token) {
 }
 
 module.exports = {
+  hashOtp,
   generateAndSaveOtp,
   verifyOtp,
   generateAndSaveMagicLink,

@@ -11,7 +11,7 @@ import { useCartStore } from "@/stores/useCartStore";
 import { toast } from "@/stores/useToastStore";
 import api, { getApiErrorCode, getApiErrorMessage } from "@/lib/api";
 
-type ViewMode = "login" | "forgot_request" | "forgot_verify";
+type ViewMode = "login" | "forgot_request" | "forgot_verify" | "forgot_reset";
 
 function LoginForm() {
   const router = useRouter();
@@ -23,11 +23,11 @@ function LoginForm() {
   // Form states
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [resetToken, setResetToken] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
 
-  const [debugOtp, setDebugOtp] = useState("");
   const [resendCountdown, setResendCountdown] = useState(0);
   const [resending, setResending] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -77,9 +77,9 @@ function LoginForm() {
 
     setLoading(true);
     try {
-      const { data } = await api.post("/auth/forgot-password", { email: trimmed });
+      await api.post("/auth/forgot-password", { email: trimmed });
       toast.success("Verification code sent to your email.");
-      setDebugOtp(data.details?.debugOtp || "");
+      setOtp("");
       setResendCountdown(60);
       setView("forgot_verify");
     } catch (e) {
@@ -102,9 +102,9 @@ function LoginForm() {
     setResending(true);
     setError("");
     try {
-      const { data } = await api.post("/auth/forgot-password", { email: email.trim() });
+      await api.post("/auth/forgot-password", { email: email.trim() });
+      setOtp("");
       setResendCountdown(60);
-      setDebugOtp(data.details?.debugOtp || "");
       toast.success("A new verification code has been sent.");
     } catch (e) {
       setError(getApiErrorMessage(e, "Could not resend code. Please try again."));
@@ -113,15 +113,35 @@ function LoginForm() {
     }
   }
 
-  // ================= 4. XỬ LÝ ĐẶT LẠI MẬT KHẨU MỚI =================
+  function clearResetForm() {
+    setOtp("");
+    setResetToken("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setError("");
+  }
+
+  async function handleVerifyOtp(e: React.FormEvent) {
+    e.preventDefault();
+    if (loading || resending || otp.length !== 6) return;
+    setLoading(true);
+    setError("");
+    try {
+      const { data } = await api.post("/auth/verify-reset-otp", { email: email.trim(), otp });
+      if (!data.resetToken) throw new Error("Missing reset token");
+      setResetToken(data.resetToken);
+      setOtp("");
+      setView("forgot_reset");
+    } catch (e) {
+      setError(getApiErrorMessage(e, "Could not verify the code. Please try again."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleResetPassword(e: React.FormEvent) {
     e.preventDefault();
     setError("");
-
-    if (otp.trim().length !== 6) {
-      setError("Please enter the 6-digit verification code");
-      return;
-    }
     if (newPassword.length < 6) {
       setError("New password must be at least 6 characters");
       return;
@@ -135,19 +155,22 @@ function LoginForm() {
     try {
       await api.post("/auth/reset-password", {
         email: email.trim(),
-        otp: otp.trim(),
+        resetToken,
         newPassword,
       });
 
       toast.success("Password reset successfully. Please sign in with your new password.");
       setPassword("");
-      setOtp("");
-      setNewPassword("");
-      setConfirmNewPassword("");
-      setDebugOtp("");
+      clearResetForm();
       setView("login");
     } catch (e) {
-      setError(getApiErrorMessage(e, "Failed to reset password. Please check your code and try again."));
+      if (getApiErrorCode(e) === "INVALID_RESET_TOKEN") {
+        clearResetForm();
+        setView("forgot_request");
+        setError("Your verification has expired. Request a new code.");
+      } else {
+        setError(getApiErrorMessage(e, "Failed to reset password. Please try again."));
+      }
     } finally {
       setLoading(false);
     }
@@ -249,6 +272,7 @@ function LoginForm() {
                 </label>
                 <input
                   id="forgot-email"
+                  disabled={loading}
                   type="email"
                   required
                   autoComplete="email"
@@ -269,6 +293,7 @@ function LoginForm() {
 
               <button
                 type="button"
+                disabled={loading}
                 onClick={() => {
                   setError("");
                   setView("login");
@@ -281,32 +306,15 @@ function LoginForm() {
           </>
         )}
 
-        {/* ================= VIEW 3: NHẬP OTP & ĐẶT MẬT KHẨU MỚI ================= */}
+        {/* ================= VIEW 3: XÁC MINH OTP ================= */}
         {view === "forgot_verify" && (
           <>
-            <h1 className="mb-2 text-center font-serif text-2xl md:text-3xl">Set New Password</h1>
+            <h1 className="mb-2 text-center font-serif text-2xl md:text-3xl">Verify Your Email</h1>
             <p className="mb-5 text-center text-xs text-light-charcoal leading-relaxed">
-              Enter the 6-digit code sent to <strong className="text-black">{email}</strong> and choose your new password.
+              Enter the 6-digit code sent to <strong className="text-black">{email}</strong>.
             </p>
 
-            {/* Dev mode helper */}
-            {debugOtp && (
-              <div className="mb-4 rounded-xl bg-natural-white-25 p-3 border border-dashed border-stroke text-xs text-left">
-                <p className="font-semibold text-black mb-1">[Dev Mode Helper]</p>
-                <p className="text-light-charcoal">
-                  OTP code: <strong className="font-mono text-black text-sm">{debugOtp}</strong>
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setOtp(debugOtp)}
-                  className="mt-1.5 text-xs text-light-charcoal underline hover:text-black font-medium"
-                >
-                  Click to auto-fill code →
-                </button>
-              </div>
-            )}
-
-            <form className="grid gap-4" onSubmit={handleResetPassword}>
+            <form className="grid gap-4" onSubmit={handleVerifyOtp}>
               {error && <p className="rounded-xl bg-red/10 p-3 text-sm text-red">{error}</p>}
 
               <div>
@@ -320,6 +328,9 @@ function LoginForm() {
                   id="reset-otp"
                   type="text"
                   required
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  disabled={loading || resending}
                   maxLength={6}
                   placeholder="123456"
                   className="field text-center font-mono text-lg tracking-widest"
@@ -327,6 +338,51 @@ function LoginForm() {
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
                 />
               </div>
+
+              <div className="flex items-center justify-between text-xs text-light-charcoal pt-1">
+                <span>Didn&apos;t receive code?</span>
+                <button
+                  type="button"
+                  disabled={loading || resendCountdown > 0 || resending}
+                  onClick={handleResendForgotOtp}
+                  className="underline hover:text-black disabled:opacity-50 disabled:no-underline"
+                >
+                  {resending
+                    ? "Resending…"
+                    : resendCountdown > 0
+                    ? `Resend in ${resendCountdown}s`
+                    : "Resend code"}
+                </button>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading || resending || otp.length !== 6}
+                className="btn btn-secondary btn-large mt-2 w-full"
+              >
+                {loading ? "Verifying…" : "Verify Code"}
+              </button>
+
+              <button
+                type="button"
+                disabled={loading || resending}
+                onClick={() => {
+                  clearResetForm();
+                  setView("login");
+                }}
+                className="mt-2 text-center text-xs text-light-charcoal underline hover:text-black"
+              >
+                ← Back to Sign In
+              </button>
+            </form>
+          </>
+        )}
+
+        {view === "forgot_reset" && resetToken && (
+          <>
+            <h1 className="mb-5 text-center font-serif text-2xl md:text-3xl">Set New Password</h1>
+            <form className="grid gap-4" onSubmit={handleResetPassword}>
+              {error && <p className="rounded-xl bg-red/10 p-3 text-sm text-red">{error}</p>}
 
               <div>
                 <label
@@ -369,25 +425,9 @@ function LoginForm() {
                 )}
               </div>
 
-              <div className="flex items-center justify-between text-xs text-light-charcoal pt-1">
-                <span>Didn&apos;t receive code?</span>
-                <button
-                  type="button"
-                  disabled={resendCountdown > 0 || resending}
-                  onClick={handleResendForgotOtp}
-                  className="underline hover:text-black disabled:opacity-50 disabled:no-underline"
-                >
-                  {resending
-                    ? "Resending…"
-                    : resendCountdown > 0
-                    ? `Resend in ${resendCountdown}s`
-                    : "Resend code"}
-                </button>
-              </div>
-
               <button
                 type="submit"
-                disabled={loading || otp.length !== 6 || newPassword.length < 6 || newPassword !== confirmNewPassword}
+                disabled={loading || newPassword.length < 6 || newPassword !== confirmNewPassword}
                 className="btn btn-secondary btn-large mt-2 w-full"
               >
                 {loading ? "Updating password…" : "Reset Password"}
@@ -395,8 +435,9 @@ function LoginForm() {
 
               <button
                 type="button"
+                disabled={loading || resending}
                 onClick={() => {
-                  setError("");
+                  clearResetForm();
                   setView("login");
                 }}
                 className="mt-2 text-center text-xs text-light-charcoal underline hover:text-black"

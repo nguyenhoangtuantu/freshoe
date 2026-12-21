@@ -170,23 +170,23 @@ exports.updateProduct = asyncHandler(async (req, res) => {
   res.json({ product: productFull(product) });
 });
 
-// DELETE /api/admin/products/:id — SOFT DELETE
+// Keep the original endpoint reversible for older admin clients.
 exports.deleteProduct = asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const existing = await prisma.product.findUnique({ where: { id }, select: { id: true, isActive: true } });
-  if (!existing) throw ApiError.notFound('Khong tim thay san pham', 'PRODUCT_NOT_FOUND');
-
-  // KHONG xoa cung: OrderItem cu van tro toi SP nay, va co the bat ban lai bat cu luc nao
-  const product = await prisma.product.update({
-    where: { id },
-    data: { isActive: false },
-    include: ADMIN_PRODUCT_INCLUDE,
+  const product = await prisma.$transaction(async (tx) => {
+    const paused = await tx.product.update({
+      where: { id }, data: { isActive: false }, include: ADMIN_PRODUCT_INCLUDE,
+    });
+    await tx.cartItem.deleteMany({ where: { productId: id } });
+    return paused;
   });
-
-  // Don SP nay khoi gio hang cua moi nguoi de khong ai checkout duoc hang da ngung ban
-  await prisma.cartItem.deleteMany({ where: { productId: id } });
-
   res.json({ message: 'Da ngung ban san pham', product: productFull(product) });
+});
+
+// OrderItem.productId uses SET NULL, preserving the purchase snapshot.
+exports.deleteProductPermanently = asyncHandler(async (req, res) => {
+  await prisma.product.delete({ where: { id: Number(req.params.id) } });
+  res.status(204).end();
 });
 
 // PUT /api/admin/products/:id/stock — Body: { variants: [{size, stock}] }

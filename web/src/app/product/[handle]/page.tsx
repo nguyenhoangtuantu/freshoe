@@ -13,13 +13,7 @@ import ProductCard from "@/components/product/ProductCard";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import type { Product } from "@/lib/types";
 
-interface Review {
-  id: number;
-  rating: number;
-  comment?: string | null;
-  createdAt: string;
-  user?: { name?: string } | null;
-}
+import ProductReviews, { useProductReviews } from "@/components/product/ProductReviews";
 
 export default function ProductPage({ params }: { params: { handle: string } }) {
   const handle = params.handle;
@@ -43,14 +37,8 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
   const loading = detail.isPending;
   const error = detail.isError ? getApiErrorMessage(detail.error, "Product not found") : "";
   const checkingStock = !detail.isFetchedAfterMount || detail.isFetching;
-  const { data: reviewStats = { reviews: [], averageRating: 0, totalReviews: 0 } } = useQuery({
-    queryKey: ["reviews", product?.id],
-    enabled: !!product?.id,
-    queryFn: async () => (await api.get<{
-      reviews: Review[]; averageRating: number; totalReviews: number;
-    }>(`/reviews/${product?.id}`)).data,
-  });
-  const reviews = reviewStats.reviews ?? [];
+  const reviews = useProductReviews(product?.id);
+  const reviewStats = reviews.data?.pages[0];
   const [chosenSize, setSelectedSize] = useState("");
   const [selectedQuantity] = useState(1);
   const [addingToCart, setAddingToCart] = useState(false);
@@ -77,18 +65,12 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
   const selectedVariant = variants.find((v) => v.size === selectedSize);
   const isOutOfStock = selectedVariant ? selectedVariant.stock <= 0 : false;
 
-  const averageRating =
-    reviewStats.totalReviews > 0
-      ? reviewStats.averageRating
-      : Number(product?.rating || 0);
-  const totalReviews =
-    reviewStats.totalReviews > 0
-      ? reviewStats.totalReviews
-      : Number(product?.reviewCount || 0);
+  const averageRating = reviewStats?.averageRating ?? Number(product?.rating || 0);
+  const totalReviews = reviewStats?.totalReviews ?? Number(product?.reviewCount || 0);
 
   useEffect(() => {
     setSelectedSize("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    if (window.location.hash !== "#reviews") window.scrollTo({ top: 0, behavior: "smooth" });
   }, [handle]);
 
   async function addToCart() {
@@ -287,7 +269,7 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
             </div>
 
             {/* Rating */}
-            <div className="flex items-center gap-2 text-xs tracking-wide">
+            <a href="#reviews" className="flex w-fit items-center gap-2 text-xs tracking-wide hover:underline">
               <span className="text-black" aria-hidden="true">
                 {"★".repeat(Math.round(averageRating))}
                 {"☆".repeat(5 - Math.round(averageRating))}
@@ -297,7 +279,7 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
                   ? `${averageRating.toFixed(1)} (${totalReviews} ${totalReviews === 1 ? "review" : "reviews"})`
                   : "No reviews yet"}
               </span>
-            </div>
+            </a>
           </div>
 
           {/* ===== SIZE SELECTOR ===== */}
@@ -386,46 +368,7 @@ export default function ProductPage({ params }: { params: { handle: string } }) 
         </div>
       </div>
 
-      {/* ===== REVIEWS ===== */}
-      <section className="mt-16">
-        <h2 className="mb-6 font-mono text-sm font-medium uppercase tracking-wider md:text-base">
-          Reviews ({totalReviews})
-        </h2>
-
-        {reviews.length > 0 ? (
-          <div className="grid gap-2.5 md:grid-cols-2">
-            {reviews.map((review) => (
-              <article key={review.id} className="rounded-[var(--radius)] bg-white p-5">
-                <div className="mb-2 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm" aria-hidden="true">
-                      {"★".repeat(review.rating)}
-                      {"☆".repeat(5 - review.rating)}
-                    </span>
-                    <span className="text-xs font-medium uppercase tracking-wider">
-                      {review.user?.name || "Anonymous"}
-                    </span>
-                  </div>
-                  <span className="text-xs text-light-charcoal">
-                    {new Date(review.createdAt).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </span>
-                </div>
-                {review.comment && (
-                  <p className="text-sm leading-relaxed text-light-charcoal">{review.comment}</p>
-                )}
-              </article>
-            ))}
-          </div>
-        ) : (
-          <p className="text-sm text-light-charcoal">
-            No customer reviews yet. Be the first to review.
-          </p>
-        )}
-      </section>
+      <ProductReviews key={product.id} product={product} reviews={reviews} />
 
       {/* ===== RELATED ===== */}
       {relatedProducts.length > 0 && (

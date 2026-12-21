@@ -1,10 +1,13 @@
 // server/routes/adminRoutes.js
 const express = require('express');
-const { body, param } = require('express-validator');
+const { body, param, query } = require('express-validator');
 const validate = require('../middleware/validate');
 const auth = require('../middleware/auth');
 const admin = require('../middleware/admin');
 const c = require('../controllers/admin');
+const files = require('../controllers/admin/exportController');
+const reviews = require('../controllers/admin/reviewAdminController');
+const imports = require('../controllers/admin/importController');
 
 const router = express.Router();
 
@@ -13,8 +16,25 @@ router.use(auth, admin);
 
 const idParam = [param('id').isInt({ min: 1 }).toInt()];
 
+router.get('/reviews',
+  query('page').optional().isInt({ min: 1, max: 1000000 }),
+  query('q').optional().isString().trim().isLength({ max: 200 }),
+  query('rating').optional().isInt({ min: 1, max: 5 }),
+  query('state').optional().isIn(['pending', 'replied']),
+  validate, reviews.list
+);
+router.put('/reviews/:id/reply', idParam,
+  body('reply').isString().bail().trim().isLength({ min: 1, max: 1000 }),
+  validate, reviews.reply
+);
+router.delete('/reviews/:id', idParam, validate, reviews.remove);
+
 // ---------- Dashboard ----------
 router.get('/dashboard', c.dashboard);
+router.get('/products/import/template', imports.template);
+router.post('/products/import/:action(preview|confirm)', express.raw({ type: 'application/octet-stream', limit: '2mb' }), imports.importProducts);
+router.get('/reports/:kind.:format', files.report);
+router.get('/orders/:id/invoice.pdf', idParam, validate, files.invoice);
 
 // ---------- Products ----------
 // express-validator chain la object MUTABLE: goi .optional() se sua luon chain goc.
@@ -33,7 +53,12 @@ const productBody = (optional = false) => {
     body('imageUrls').optional().isArray({ max: 20 }),
     body('imageUrls.*').isURL().withMessage('URL anh khong hop le'),
   ];
-  return optional ? chains.map((chain) => chain.optional()) : chains;
+  // Only title and price are required on creation. Keep nullable fields nullable on edits.
+  if (optional) {
+    chains[0].optional();
+    chains[1].optional();
+  }
+  return chains;
 };
 
 router.get('/products', c.listProducts);
@@ -50,6 +75,7 @@ router.put(
 );
 
 router.delete('/products/:id', idParam, validate, c.deleteProduct);
+router.delete('/products/:id/permanent', idParam, validate, c.deleteProductPermanently);
 
 router.put(
   '/products/:id/stock',
@@ -133,7 +159,12 @@ const couponBody = (optional = false) => {
         return true;
       }),
   ];
-  return optional ? chains.map((chain) => chain.optional()) : chains;
+  // Only title and price are required on creation. Keep nullable fields nullable on edits.
+  if (optional) {
+    chains[0].optional();
+    chains[1].optional();
+  }
+  return chains;
 };
 
 router.get('/coupons', c.listCoupons);

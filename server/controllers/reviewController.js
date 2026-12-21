@@ -2,6 +2,7 @@
 const { Prisma } = require('@prisma/client');
 const prisma = require('../config/db');
 const asyncHandler = require('../utils/asyncHandler');
+const refreshReviewStats = require('../utils/reviewStats');
 const ApiError = require('../utils/ApiError');
 
 
@@ -10,6 +11,8 @@ function publicReview(r) {
     id: r.id,
     rating: r.rating,
     comment: r.comment,
+    adminReply: r.adminReply,
+    repliedAt: r.repliedAt,
     createdAt: r.createdAt,
     user: { name: r.user ? r.user.name : 'Khach' }, // KHONG lo email nguoi danh gia
   };
@@ -30,7 +33,7 @@ exports.listByProduct = asyncHandler(async (req, res) => {
   const [reviews, agg, breakdown] = await Promise.all([
     prisma.review.findMany({
       where: { productId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
       include: { user: { select: { name: true } } },
@@ -52,6 +55,24 @@ exports.listByProduct = asyncHandler(async (req, res) => {
   });
 });
 
+async function reviewAccess(userId, productId) {
+  const previous = await prisma.review.findUnique({
+    where: { userId_productId: { userId, productId } },
+    select: { id: true },
+  });
+  if (previous) return 'ALREADY_REVIEWED';
+  const delivered = await prisma.order.findFirst({
+    where: { userId, status: 'delivered', items: { some: { productId } } },
+    select: { id: true },
+  });
+  return delivered ? 'ELIGIBLE' : 'PURCHASE_REQUIRED';
+}
+
+exports.access = asyncHandler(async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ status: await reviewAccess(req.user.id, Number(req.params.productId)) });
+});
+
 // POST /api/reviews
 exports.create = asyncHandler(async (req, res) => {
   const productId = Number(req.body.productId);
@@ -67,33 +88,12 @@ exports.create = asyncHandler(async (req, res) => {
     throw ApiError.notFound('Khong tim thay san pham', 'PRODUCT_NOT_FOUND');
   }
 
-  // [SECURITY: VERIFIED PURCHASE CHECK — CHONG DANH GIA AO & REVIEW BOMBING]
-  // Chi cho phep danh gia khi nguoi dung da tung mua va nhan hang thanh cong (status === 'delivered')
-  const deliveredOrder = await prisma.order.findFirst({
-    where: {
-      userId,
-      status: 'delivered',
-      items: {
-        some: {
-          productId,
-        },
-      },
-    },
-  });
-
-  if (!deliveredOrder) {
-    throw ApiError.forbidden(
-      'Ban chi co the danh gia san pham sau khi da mua va nhan hang thanh cong',
-      'PURCHASE_REQUIRED'
-    );
+  const access = await reviewAccess(userId, productId);
+  if (access === 'PURCHASE_REQUIRED') {
+    throw ApiError.forbidden('You can review this product after delivery.', access);
   }
-
-  // Kiem tra da tung danh gia truoc do chua
-  const existingReview = await prisma.review.findUnique({
-    where: { userId_productId: { userId, productId } },
-  });
-  if (existingReview) {
-    throw ApiError.conflict('Ban da danh gia san pham nay roi', 'ALREADY_REVIEWED');
+  if (access === 'ALREADY_REVIEWED') {
+    throw ApiError.conflict('You have already reviewed this product.', access);
   }
 
   // [v3.1 FIX I] Tao review + tinh lai rating trong CUNG transaction.
@@ -105,20 +105,7 @@ exports.create = asyncHandler(async (req, res) => {
         include: { user: { select: { name: true } } },
       });
 
-      const agg = await tx.review.aggregate({
-        where: { productId },
-        _avg: { rating: true },
-        _count: true,
-      });
-
-      await tx.product.update({
-        where: { id: productId },
-        data: {
-          rating: Math.round(agg._avg.rating * 10) / 10,
-          reviewCount: agg._count,
-        },
-      });
-
+      const agg = await refreshReviewStats(tx, productId);
       return { review, agg };
     });
 

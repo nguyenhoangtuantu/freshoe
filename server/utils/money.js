@@ -17,4 +17,6 @@ function shippingFeeFor(subtotal) {
   return D(subtotal).gte(threshold) ? D(0) : fee;
 }
 
-module.exports = { D, round2, toNum, shippingFeeFor };
+const REVENUE_STATUSES = ['pending', 'confirmed', 'shipping', 'delivered'];
+
+module.exports = { REVENUE_STATUSES, D, round2, toNum, shippingFeeFor };

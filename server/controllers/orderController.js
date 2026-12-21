@@ -344,14 +344,13 @@ exports.sendMagicLookupLink = asyncHandler(async (req, res) => {
   const email = String(req.body.email || '').toLowerCase().trim();
   const clientUrl = req.headers.origin || process.env.CLIENT_URL || 'http://localhost:3000';
 
-  const result = await generateAndSaveMagicLink(email, clientUrl);
+  await generateAndSaveMagicLink(email, clientUrl);
 
   res.json({
     status: 'ok',
     message: `Lien ket tra cuu don hang da duoc gui toi email ${email}. Vui long kiem tra hop thu.`,
     details: {
       expiresInMinutes: 15,
-      debugToken: result.debugToken,
     },
   });
 });

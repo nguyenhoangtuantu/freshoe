@@ -464,6 +464,14 @@ async function runReviewAdmin(A, B, admin) {
   r = await admin.get('/api/admin/products?isActive=false');
   check('admin van thay SP da xoa', r.data.products.some((x) => x.id === newProduct.id), r.data.pagination);
 
+  r = await admin.put('/api/admin/products/' + newProduct.id, { isActive: true });
+  check('Resume restores product', r.data.product?.isActive === true, r.data);
+  r = await A.get('/api/products/' + newProduct.handle);
+  check('Resumed product is visible', r.status === 200);
+  r = await admin.del('/api/admin/products/' + newProduct.id + '/permanent');
+  check('Permanent delete returns 204', r.status === 204);
+  check('Product removed from DB', !(await prisma.product.findUnique({ where: { id: newProduct.id } })));
+
   await runAdminOrders(A, B, admin, dupId);
 }
 

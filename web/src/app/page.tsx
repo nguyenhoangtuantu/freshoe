@@ -34,7 +34,7 @@ const COLOR_PALETTE = [
 
 const PROMO_CARDS = [
   { image: promoTravel.src, title: "Summer Travel Essentials", alt: "Summer Travel Essentials" },
-  { image: promoArrivals.src, title: "New Arrivals", alt: "New Arrivals" },
+  { image: promoArrivals.src, newest: true, title: "New Arrivals", alt: "New Arrivals" },
   { image: promoColors.src, title: "Fresh Colors For Summer", alt: "Fresh Colors For Summer" },
 ];
 
@@ -86,10 +86,10 @@ export default function HomePage() {
             Wildly Comfortable. Super Natural.
           </h1>
           <div className="pointer-events-auto relative z-[var(--z-content)] grid grid-cols-2 gap-2">
-            <Link href="/collection/mens" className="btn btn-primary">
+            <Link href="/collection/mens?sort=newest" className="btn btn-primary">
               Shop Men
             </Link>
-            <Link href="/collection/womens" className="btn btn-primary">
+            <Link href="/collection/womens?sort=newest" className="btn btn-primary">
               Shop Women
             </Link>
           </div>
@@ -222,10 +222,10 @@ export default function HomePage() {
                   {card.title}
                 </h2>
                 <div className="grid grid-cols-2 gap-2">
-                  <Link href="/collection?gender=mens" className="btn btn-outline-white">
+                  <Link href={card.newest ? "/collection/mens?sort=newest" : "/collection?gender=mens"} className="btn btn-outline-white">
                     Shop Men
                   </Link>
-                  <Link href="/collection?gender=womens" className="btn btn-outline-white">
+                  <Link href={card.newest ? "/collection/womens?sort=newest" : "/collection?gender=womens"} className="btn btn-outline-white">
                     Shop Women
                   </Link>
                 </div>

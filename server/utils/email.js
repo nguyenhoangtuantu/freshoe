@@ -97,7 +97,6 @@ async function sendOtpEmail(toEmail, otp, purpose = 'registration') {
 
   if (!mailer) {
     console.log(`[EMAIL DEV FALLBACK] Chua cau hinh SMTP_USER/SMTP_PASS trong .env -> khong gui mail that.`);
-    console.log(`[EMAIL OTP] Gui ma ${otp} den ${toEmail}`);
     return { sent: false, reason: 'NO_SMTP_CONFIG' };
   }
 
@@ -108,7 +107,7 @@ async function sendOtpEmail(toEmail, otp, purpose = 'registration') {
       subject,
       html,
     });
-    console.log(`[EMAIL SENT] Da gui OTP ${otp} den ${toEmail} qua Gmail SMTP (Message ID: ${info.messageId})`);
+    console.log(`[EMAIL SENT] Da gui OTP den ${toEmail} qua Gmail SMTP (Message ID: ${info.messageId})`);
     return { sent: true, messageId: info.messageId };
   } catch (error) {
     console.error(`[EMAIL ERROR] Gui mail that bai den ${toEmail}:`, error.message);
@@ -186,8 +185,7 @@ async function sendMagicLinkEmail(toEmail, magicLink) {
   `;
 
   if (!mailer) {
-    console.log(`[EMAIL DEV FALLBACK] Chua cau hinh SMTP -> In magic link ra console:`);
-    console.log(`[MAGIC LINK] ${magicLink} (Gui den ${toEmail})`);
+    console.warn("[EMAIL] SMTP is not configured. Magic link email skipped.");
     return { sent: false, reason: 'NO_SMTP_CONFIG' };
   }
 

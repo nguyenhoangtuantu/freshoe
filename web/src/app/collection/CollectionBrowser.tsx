@@ -14,6 +14,9 @@ import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import Pagination from "@/components/ui/Pagination";
 import type { FilterOptions, Pagination as PaginationMeta } from "@/lib/types";
 
+const NEW_ARRIVALS_HERO =
+  "https://cdn.shopify.com/s/files/1/1104/4168/files/A12386_26Q1_Runner-NZ-Slip-On-Anthracite-Dark-Anthr-Sole_PDP_LEFT.png?v=1768951111";
+
 const SORT_OPTIONS = [
   { value: "featured", label: "Featured" },
   { value: "rating", label: "Top rated" },
@@ -37,21 +40,25 @@ export default function CollectionBrowser({ slug }: { slug?: string }) {
 
 function CollectionResults({ slug }: { slug?: string }) {
   const searchParams = useSearchParams();
+  const newArrivals = searchParams.get("sort") === "newest";
   const categoryParam = searchParams.get("category");
   const qParam = searchParams.get("q");
 
   const [currentPage, setCurrentPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState(qParam || "");
-  const [selectedSort, setSelectedSort] = useState("featured");
+  const [selectedSort, setSelectedSort] = useState(newArrivals ? "newest" : "featured");
   const [selectedGenders, setSelectedGenders] = useState<string[]>([]);
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const pageTitle =
-    slug === "mens" ? "Men's Shoes" : slug === "womens" ? "Women's Shoes" : "All Shoes";
+  const audience = slug === "mens" ? "Men's " : slug === "womens" ? "Women's " : "";
+  const pageTitle = newArrivals
+    ? audience + "New Arrivals"
+    : audience ? audience + "Shoes" : "All Shoes";
 
-  const pageBlurb =
-    slug === "mens"
+  const pageBlurb = newArrivals
+    ? "Explore the latest additions to our collection."
+    : slug === "mens"
       ? "Sustainable, supportive, and wildly comfortable, our sneakers are always ready when you are."
       : slug === "womens"
         ? "Made from natural materials and built for all-day wear, wherever the day takes you."
@@ -78,7 +85,7 @@ function CollectionResults({ slug }: { slug?: string }) {
   const loading = !data && !query.isError;
   const error = query.isLoadingError ? "Failed to load products. Please try again later." : "";
   const activeFilterCount = selectedGenders.length + selectedMaterials.length;
-  const heroImage = products[0]?.images?.[0]?.url || "";
+  const heroImage = newArrivals ? NEW_ARRIVALS_HERO : products[0]?.images?.[0]?.url || "";
 
   const filters = useQuery({
     queryKey: ["catalog", "filters"],

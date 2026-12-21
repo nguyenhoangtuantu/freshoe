@@ -1,4 +1,5 @@
 // Test tich hop cho CHECKOUT AUTH — chay that qua HTTP + Supabase
+const setRegistrationOtp = require('./registrationOtp');
 const { Client, check, section, summary } = require('./helpers');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -93,8 +94,8 @@ async function runUpgrade(guestEmail) {
   const tryWithoutOtp = await c.post('/api/auth/register', { name: 'Nguyen Van That', email: guestEmail, password: 'matkhaumoi123' });
   check('dang ky email khach cu ma KHONG co OTP -> bi chan 403 OTP_REQUIRED', tryWithoutOtp.status === 403 && tryWithoutOtp.data.code === 'OTP_REQUIRED', tryWithoutOtp.data);
 
-  // Lay debugOtp tu response (dev mode) hoac goi send-otp
-  const validOtp = tryWithoutOtp.data.details?.debugOtp;
+  check('Registration keeps OTP private', !('debugOtp' in tryWithoutOtp.data.details));
+  const validOtp = await setRegistrationOtp(prisma, guestEmail);
   const r = await c.post('/api/auth/register', { name: 'Nguyen Van That', email: guestEmail, password: 'matkhaumoi123', otp: validOtp });
   check('dang ky co OTP hop le -> 201 (KHONG bao EMAIL_TAKEN)', r.status === 201, r.data);
   check('id User GIU NGUYEN (khong tao ban ghi moi)', r.data.user && r.data.user.id === guestUserBefore.id, { old: guestUserBefore.id, new: r.data.user && r.data.user.id });
@@ -123,7 +124,7 @@ async function runUpgrade(guestEmail) {
   const freshClient = new Client('fresh');
   const r3 = await freshClient.post('/api/auth/register', { name: 'Nguoi Moi', email: freshEmail, password: 'matkhau123' });
   check('dang ky email moi hoan toan -> yeu cau OTP', r3.status === 403 && r3.data.code === 'OTP_REQUIRED', r3.data);
-  const otpFresh = r3.data.details?.debugOtp;
+  const otpFresh = await setRegistrationOtp(prisma, freshEmail);
   const r4 = await freshClient.post('/api/auth/register', { name: 'Nguoi Moi', email: freshEmail, password: 'matkhau123', otp: otpFresh });
   check('kich hoat OTP -> 201', r4.status === 201, r4.data);
   const freshRow = await prisma.user.findUnique({ where: { email: freshEmail } });

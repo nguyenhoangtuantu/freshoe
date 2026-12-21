@@ -7,12 +7,11 @@
 // - 10 don hang gan nhat
 const prisma = require('../../config/db');
 const asyncHandler = require('../../utils/asyncHandler');
-const { toNum } = require('../../utils/money');
+const { toNum, REVENUE_STATUSES } = require('../../utils/money');
 const { orderSummary } = require('../../utils/serializers');
 
 // Don da huy khong tinh vao doanh thu
-const REVENUE_STATUSES = ['pending', 'confirmed', 'shipping', 'delivered'];
-const ORDER_STATUSES = ['pending', 'confirmed', 'shipping', 'delivered', 'cancelled'];
+const ORDER_STATUSES = [...REVENUE_STATUSES, 'cancelled'];
 
 // GET /api/admin/dashboard
 exports.dashboard = asyncHandler(async (req, res) => {

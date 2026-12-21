@@ -6,7 +6,10 @@
 // 2. Products (Thêm, Sửa tồn kho, Xoá/Ngừng bán sản phẩm)
 // 3. Categories (Thêm, Sửa, Xoá an toàn danh mục)
 // 4. Orders (Duyệt và cập nhật trạng thái đơn hàng)
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import ReviewManager from "./ReviewManager";
+import ProductImport from "./ProductImport";
+import ReportExport, { InvoiceButton } from "./ReportExport";
 import RequireAuth from "@/components/layout/RequireAuth";
 import api, { getApiErrorMessage } from "@/lib/api";
 import { formatPrice, formatDate } from "@/lib/format";
@@ -14,7 +17,7 @@ import { toast } from "@/stores/useToastStore";
 import LoadingSpinner from "@/components/ui/LoadingSpinner";
 import OrderStatusBadge from "@/components/order/OrderStatusBadge";
 
-type AdminTab = "overview" | "products" | "categories" | "orders";
+type AdminTab = "overview" | "products" | "categories" | "orders" | "reviews";
 
 interface DashboardData {
   totalRevenue: number;
@@ -43,10 +46,35 @@ interface CategoryItem {
   _count?: { products: number };
 }
 
+const EMPTY_PRODUCT = {
+  title: "",
+  price: "",
+  originalPrice: "",
+  discount: "",
+  gender: "mens",
+  categoryId: "",
+  imageUrls: [""],
+  description: "",
+  sizes: "7,8,9,10,11",
+  stockPerSize: "10",
+};
+
+function salePrice(original: string, discount: string) {
+  if (!original || !discount) return original;
+  const cents = Math.round(Number(original) * 100);
+  const basisPoints = Math.round(Number(discount) * 100);
+  return (Math.round(cents * (10000 - basisPoints) / 10000) / 100).toFixed(2);
+}
+
+function discountFromPrices(original: number, price: number) {
+  return original > price ? String(Math.round((original - price) / original * 10000) / 100) : "";
+}
+
 interface ProductItem {
   id: number;
   title: string;
   handle: string;
+  description?: string | null;
   price: number | string;
   compareAtPrice?: number | string | null;
   gender: string;
@@ -90,22 +118,15 @@ export default function AdminPage() {
   const [orders, setOrders] = useState<OrderItemAdmin[]>([]);
 
   // Filter & Search states
+  const [changingProduct, setChangingProduct] = useState<number | null>(null);
+  const [productCount, setProductCount] = useState<number>();
   const [productSearch, setProductSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("all");
 
   // Form Modals / Expand states
-  const [showAddProduct, setShowAddProduct] = useState(false);
-  const [newProduct, setNewProduct] = useState({
-    title: "",
-    price: "",
-    compareAtPrice: "",
-    gender: "mens",
-    categoryId: "",
-    imageUrl: "",
-    description: "",
-    sizes: "7,8,9,10,11",
-    stockPerSize: "10",
-  });
+  const productDialog = useRef<HTMLDialogElement>(null);
+  const [editing, setEditing] = useState<ProductItem | null>(null);
+  const [draft, setDraft] = useState(EMPTY_PRODUCT);
   const [savingProduct, setSavingProduct] = useState(false);
 
   const [showAddCategory, setShowAddCategory] = useState(false);
@@ -132,6 +153,7 @@ export default function AdminPage() {
     try {
       const { data } = await api.get("/admin/products", { params: { limit: 100 } });
       setProducts(data.products || []);
+      setProductCount(data.pagination?.total ?? data.products.length);
     } catch (e) {
       toast.error(getApiErrorMessage(e, "Could not load products"));
     }
@@ -201,64 +223,95 @@ export default function AdminPage() {
     }
   }
 
-  // 2. Create Product
-  async function handleCreateProduct(e: React.FormEvent) {
+  function openProduct(product: ProductItem | null) {
+    setEditing(product);
+    setDraft(product ? {
+      ...EMPTY_PRODUCT,
+      title: product.title,
+      price: String(product.price),
+      originalPrice: String(product.compareAtPrice ?? product.price),
+      discount: discountFromPrices(Number(product.compareAtPrice), Number(product.price)),
+      categoryId: String(product.category?.id ?? ""),
+      gender: product.gender,
+      description: product.description ?? "",
+      imageUrls: product.images?.length ? product.images.map((img) => img.url) : [""],
+    } : EMPTY_PRODUCT);
+    productDialog.current?.showModal();
+    productDialog.current?.scrollTo(0, 0);
+  }
+
+  async function handleSaveProduct(e: React.FormEvent) {
     e.preventDefault();
-    if (!newProduct.title.trim() || !newProduct.price) {
-      toast.error("Please enter a title and price");
+    if (savingProduct) return;
+    if (!draft.title.trim() || !draft.price) {
+      toast.error("Enter a product title and price.");
       return;
     }
-
     setSavingProduct(true);
     try {
-      const sizeList = newProduct.sizes.split(",").map((s) => s.trim()).filter(Boolean);
-      const stockVal = Number(newProduct.stockPerSize) || 0;
-      const variants = sizeList.map((size) => ({ size, stock: stockVal }));
-
       const payload = {
-        title: newProduct.title.trim(),
-        price: parseFloat(newProduct.price),
-        compareAtPrice: newProduct.compareAtPrice ? parseFloat(newProduct.compareAtPrice) : null,
-        gender: newProduct.gender,
-        categoryId: newProduct.categoryId ? parseInt(newProduct.categoryId, 10) : null,
-        description: newProduct.description.trim() || null,
-        imageUrls: newProduct.imageUrl.trim() ? [newProduct.imageUrl.trim()] : [],
-        variants,
+        title: draft.title.trim(),
+        price: parseFloat(draft.price),
+        compareAtPrice: Number(draft.originalPrice) > Number(draft.price) ? Number(draft.originalPrice) : null,
+        gender: draft.gender,
+        categoryId: draft.categoryId ? parseInt(draft.categoryId, 10) : null,
+        description: draft.description.trim() || null,
       };
-
-      await api.post("/admin/products", payload);
-      toast.success("Product created successfully!");
-      setShowAddProduct(false);
-      setNewProduct({
-        title: "",
-        price: "",
-        compareAtPrice: "",
-        gender: "mens",
-        categoryId: "",
-        imageUrl: "",
-        description: "",
-        sizes: "7,8,9,10,11",
-        stockPerSize: "10",
-      });
+      const imageUrls = draft.imageUrls.map((url) => url.trim()).filter(Boolean);
+      if (editing) {
+        const images = editing.images ?? [];
+        const changed = images.length !== imageUrls.length ||
+          images.some((img, i) => img.url !== imageUrls[i]);
+        await api.put(`/admin/products/${editing.id}`, {
+          ...payload,
+          ...(changed && { imageUrls }),
+        });
+      } else {
+        const variants = draft.sizes.split(",").map((s) => s.trim()).filter(Boolean)
+          .map((size) => ({ size, stock: Number(draft.stockPerSize) || 0 }));
+        await api.post("/admin/products", { ...payload, imageUrls, variants });
+      }
+      toast.success(editing ? "Product updated successfully!" : "Product created successfully!");
+      productDialog.current?.close();
       await loadProducts();
       await loadDashboard();
     } catch (e) {
-      toast.error(getApiErrorMessage(e, "Could not create product"));
+      toast.error(getApiErrorMessage(e, "Could not save product"));
     } finally {
       setSavingProduct(false);
     }
   }
 
-  // 3. Delete Product (Soft delete)
-  async function handleDeleteProduct(p: ProductItem) {
-    if (!window.confirm(`Are you sure you want to discontinue / archive "${p.title}"?`)) return;
+  async function changeProductStatus(p: ProductItem, action: "pause" | "resume" | "delete") {
+    if (changingProduct !== null) return;
+    const path = `/admin/products/${p.id}`;
+    if (action === "delete" && !window.confirm(
+      `Permanently delete "${p.title}"? This removes its images, sizes, stock, reviews and cart entries. Past orders are kept. This cannot be undone.`,
+    )) return;
+    if (action === "pause" && !window.confirm(
+      `Pause sales of "${p.title}"? It will be hidden from the store and removed from carts. You can resume sales later.`,
+    )) return;
+
+    setChangingProduct(p.id);
     try {
-      await api.delete(`/admin/products/${p.id}`);
-      toast.success(`"${p.title}" has been discontinued.`);
-      setProducts((prev) => prev.map((item) => (item.id === p.id ? { ...item, isActive: false } : item)));
+      if (action === "delete") {
+        await api.delete(`${path}/permanent`);
+        setProducts((prev) => prev.filter((item) => item.id !== p.id));
+        if (stockEditProduct?.id === p.id) setStockEditProduct(null);
+        toast.success("Product permanently deleted.");
+        await loadProducts();
+      } else {
+        const isActive = action === "resume";
+        if (isActive) await api.put(path, { isActive: true });
+        else await api.delete(path);
+        setProducts((prev) => prev.map((item) => item.id === p.id ? { ...item, isActive } : item));
+        toast.success(isActive ? "Sales resumed." : "Sales paused.");
+      }
       await loadDashboard();
     } catch (e) {
-      toast.error(getApiErrorMessage(e, "Failed to delete product"));
+      toast.error(getApiErrorMessage(e, "Could not " + action + " product."));
+    } finally {
+      setChangingProduct(null);
     }
   }
 
@@ -370,7 +423,7 @@ export default function AdminPage() {
                 : "bg-white text-light-charcoal border border-stroke hover:text-black"
             }`}
           >
-            👟 Products ({dashboard?.totalProducts ?? products.length})
+            👟 Products ({productCount ?? dashboard?.totalProducts ?? products.length})
           </button>
           <button
             type="button"
@@ -394,6 +447,17 @@ export default function AdminPage() {
           >
             📦 Orders ({dashboard?.totalOrders ?? orders.length})
           </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("reviews")}
+            className={`rounded-lg px-4 py-2 text-xs font-mono uppercase tracking-wider transition-colors ${
+              activeTab === "reviews"
+                ? "bg-black text-white"
+                : "bg-white text-light-charcoal border border-stroke hover:text-black"
+            }`}
+          >
+            ★ Reviews
+          </button>
         </div>
 
         {loading ? (
@@ -402,9 +466,11 @@ export default function AdminPage() {
           </div>
         ) : (
           <>
+            {activeTab === "reviews" && <ReviewManager />}
             {/* ================= TAB 1: OVERVIEW ================= */}
             {activeTab === "overview" && dashboard && (
               <div className="grid gap-6">
+                <div className="flex justify-end"><ReportExport report="revenue" /></div>
                 {/* 4 Metric KPI Cards */}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-[var(--radius)] bg-white p-5 border border-stroke shadow-sm">
@@ -594,26 +660,40 @@ export default function AdminPage() {
                       className="field text-xs py-2"
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddProduct(true)}
-                    className="btn btn-secondary btn-sm"
-                  >
-                    + Add New Product
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <ProductImport onImported={async () => {
+                      setProductSearch("");
+                      await Promise.all([loadProducts(), loadDashboard(), loadCategories()]);
+                    }} />
+                    <ReportExport report="products" search={productSearch} />
+                    <button
+                      type="button"
+                      onClick={() => openProduct(null)}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      + Add New Product
+                    </button>
+                  </div>
                 </div>
 
-                {/* Add Product Form Modal */}
-                {showAddProduct && (
+                <dialog
+                  ref={productDialog}
+                  aria-labelledby="product-dialog-title"
+                  onCancel={(event) => { if (savingProduct) event.preventDefault(); }}
+                  className="m-auto w-[94vw] max-w-2xl max-h-[90dvh] overflow-y-auto rounded-[var(--radius)] backdrop:bg-black/45"
+                >
                   <form
-                    onSubmit={handleCreateProduct}
+                    onSubmit={handleSaveProduct}
                     className="rounded-[var(--radius)] bg-white p-6 border-2 border-black shadow-md grid gap-4"
                   >
                     <div className="flex items-center justify-between border-b border-stroke pb-3">
-                      <h2 className="font-serif text-lg font-bold">Add New Shoe Product</h2>
+                      <h2 id="product-dialog-title" className="font-serif text-xl">
+                        {editing ? "Edit Product" : "Add New Shoe Product"}
+                      </h2>
                       <button
                         type="button"
-                        onClick={() => setShowAddProduct(false)}
+                        disabled={savingProduct}
+                        onClick={() => productDialog.current?.close()}
                         className="text-xs text-light-charcoal hover:text-black font-bold"
                       >
                         ✕ Close
@@ -627,55 +707,72 @@ export default function AdminPage() {
                           type="text"
                           required
                           placeholder="e.g. Men's Tree Dasher 2 - Pure White"
-                          value={newProduct.title}
-                          onChange={(e) => setNewProduct({ ...newProduct, title: e.target.value })}
+                          value={draft.title}
+                          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                           className="field"
                         />
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">Price ($) *</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          required
-                          placeholder="120.00"
-                          value={newProduct.price}
-                          onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
-                          className="field"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">Compare At Price ($)</label>
-                        <input
-                          type="number"
-                          step="0.01"
-                          placeholder="Original price if on sale"
-                          value={newProduct.compareAtPrice}
-                          onChange={(e) => setNewProduct({ ...newProduct, compareAtPrice: e.target.value })}
-                          className="field"
-                        />
+                      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
+                        <label className="text-xs font-semibold">
+                          Original Price ($) *
+                          <input
+                            type="number" min="0" step="0.01" required placeholder="105.00"
+                            value={draft.originalPrice}
+                            onChange={(e) => {
+                              const originalPrice = e.target.value;
+                              setDraft({ ...draft, originalPrice, price: salePrice(originalPrice, draft.discount) });
+                            }}
+                            className="field mt-1 font-normal"
+                          />
+                        </label>
+                        <label className="text-xs font-semibold">
+                          Discount (%)
+                          <input
+                            type="number" min="0" max="100" step="0.01" placeholder="0"
+                            value={draft.discount}
+                            onChange={(e) => {
+                              const discount = e.target.value;
+                              setDraft({ ...draft, discount, price: salePrice(draft.originalPrice, discount) });
+                            }}
+                            className="field mt-1 font-normal"
+                          />
+                        </label>
+                        <label className="text-xs font-semibold">
+                          Selling Price ($) *
+                          <input
+                            type="number" min="0" max={draft.originalPrice || undefined} step="0.01"
+                            required placeholder="105.00" value={draft.price}
+                            onChange={(e) => {
+                              const price = e.target.value;
+                              const discount = price ? discountFromPrices(Number(draft.originalPrice), Number(price)) : "";
+                              setDraft({ ...draft, price, discount });
+                            }}
+                            className="field mt-1 font-normal"
+                          />
+                        </label>
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold mb-1">Gender</label>
                         <select
-                          value={newProduct.gender}
-                          onChange={(e) => setNewProduct({ ...newProduct, gender: e.target.value })}
+                          value={draft.gender}
+                          onChange={(e) => setDraft({ ...draft, gender: e.target.value })}
                           className="field"
                         >
                           <option value="mens">Men&apos;s</option>
                           <option value="womens">Women&apos;s</option>
                           <option value="unisex">Unisex</option>
+                          <option value="kids">Kids</option>
+                          <option value="toddler">Toddler</option>
                         </select>
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold mb-1">Category</label>
                         <select
-                          value={newProduct.categoryId}
-                          onChange={(e) => setNewProduct({ ...newProduct, categoryId: e.target.value })}
+                          value={draft.categoryId}
+                          onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}
                           className="field"
                         >
                           <option value="">-- No Category --</option>
@@ -687,42 +784,92 @@ export default function AdminPage() {
                         </select>
                       </div>
 
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-semibold mb-1">Product Image URL</label>
-                        <input
-                          type="url"
-                          placeholder="https://..."
-                          value={newProduct.imageUrl}
-                          onChange={(e) => setNewProduct({ ...newProduct, imageUrl: e.target.value })}
-                          className="field"
-                        />
-                      </div>
+                      <fieldset className="sm:col-span-2 min-w-0">
+                        <legend className="text-xs font-semibold">Product Images</legend>
+                        <p className="mt-1 text-xs text-light-charcoal">
+                          The first image is the cover. Other photos appear below it. Add up to 20 images.
+                        </p>
+                        <div className="my-3 grid gap-3">
+                          {draft.imageUrls.map((url, i) => (
+                            <div key={i} className="flex items-center gap-3">
+                              <div className="size-16 shrink-0 rounded-lg border border-stroke bg-natural-white-25 overflow-hidden">
+                                {/^https?:\/\//i.test(url.trim()) && (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={url.trim()} alt={`Image ${i + 1}`} referrerPolicy="no-referrer"
+                                    className="size-full object-contain" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="mb-1 flex flex-wrap items-center gap-3 text-xs">
+                                  <label htmlFor={`photo-${i}`} className="mr-auto font-semibold">
+                                    {i === 0 ? "Cover URL" : `Image ${i + 1} URL`}
+                                  </label>
+                                  {i > 0 && (
+                                    <button type="button" className="underline" onClick={() => {
+                                      const imageUrls = [...draft.imageUrls];
+                                      imageUrls.splice(i, 1);
+                                      setDraft({ ...draft, imageUrls: [url, ...imageUrls] });
+                                    }}>Set as cover</button>
+                                  )}
+                                  <button type="button" className="text-red underline" onClick={() => {
+                                    const remaining = draft.imageUrls.filter((_, index) => index !== i);
+                                    setDraft({ ...draft, imageUrls: remaining.length ? remaining : [""] });
+                                  }}>Remove</button>
+                                </div>
+                                <input id={`photo-${i}`} type="url" pattern="https?://.+" placeholder="https://..."
+                                  required={draft.imageUrls.length > 1} value={url} className="field"
+                                  onChange={(e) => {
+                                    const imageUrls = [...draft.imageUrls];
+                                    imageUrls[i] = e.target.value;
+                                    setDraft({ ...draft, imageUrls });
+                                  }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <button type="button" className="btn btn-outline-black btn-sm"
+                          disabled={draft.imageUrls.length >= 20 || draft.imageUrls.some((url) => !url.trim())}
+                          onClick={() => setDraft({ ...draft, imageUrls: [...draft.imageUrls, ""] })}>
+                          + Add Image
+                        </button>
+                      </fieldset>
+                      <label className="sm:col-span-2 text-xs font-semibold">
+                        Description
+                        <textarea rows={3} className="field mt-1 min-h-24 font-normal"
+                          placeholder="Describe the fit, materials and features…"
+                          value={draft.description}
+                          onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+                      </label>
+                      {!editing && (
+                        <>
+                          <div>
+                            <label className="block text-xs font-semibold mb-1">Available Sizes (comma separated)</label>
+                            <input
+                              type="text"
+                              value={draft.sizes}
+                              onChange={(e) => setDraft({ ...draft, sizes: e.target.value })}
+                              className="field"
+                            />
+                          </div>
 
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">Available Sizes (comma separated)</label>
-                        <input
-                          type="text"
-                          value={newProduct.sizes}
-                          onChange={(e) => setNewProduct({ ...newProduct, sizes: e.target.value })}
-                          className="field"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold mb-1">Initial Stock per Size</label>
-                        <input
-                          type="number"
-                          value={newProduct.stockPerSize}
-                          onChange={(e) => setNewProduct({ ...newProduct, stockPerSize: e.target.value })}
-                          className="field"
-                        />
-                      </div>
+                          <div>
+                            <label className="block text-xs font-semibold mb-1">Initial Stock per Size</label>
+                            <input
+                              type="number"
+                              value={draft.stockPerSize}
+                              onChange={(e) => setDraft({ ...draft, stockPerSize: e.target.value })}
+                              className="field"
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex justify-end gap-3 pt-3 border-t border-stroke">
                       <button
                         type="button"
-                        onClick={() => setShowAddProduct(false)}
+                        disabled={savingProduct}
+                        onClick={() => productDialog.current?.close()}
                         className="btn btn-outline-black btn-sm"
                       >
                         Cancel
@@ -732,11 +879,11 @@ export default function AdminPage() {
                         disabled={savingProduct}
                         className="btn btn-secondary btn-sm"
                       >
-                        {savingProduct ? "Creating…" : "Save Product"}
+                        {savingProduct ? "Saving…" : editing ? "Save Changes" : "Save Product"}
                       </button>
                     </div>
                   </form>
-                )}
+                </dialog>
 
                 {/* Quick Stock Edit Modal */}
                 {stockEditProduct && (
@@ -809,7 +956,8 @@ export default function AdminPage() {
                         .map((p) => {
                           const totalStock = (p.variants || []).reduce((acc, v) => acc + v.stock, 0);
                           return (
-                            <tr key={p.id} className="hover:bg-natural-white-25">
+                            <tr key={p.id} className="cursor-pointer select-none hover:bg-natural-white-25"
+                              onDoubleClick={() => openProduct(p)}>
                               <td className="py-3">
                                 <div className="size-10 overflow-hidden rounded-lg bg-natural-white-25 border border-stroke">
                                   {p.images?.[0]?.url ? (
@@ -844,11 +992,16 @@ export default function AdminPage() {
                                   <span className="text-[11px] font-medium text-green">● Active</span>
                                 ) : (
                                   <span className="text-[11px] font-medium text-light-charcoal">
-                                    Discontinued
+                                    Paused
                                   </span>
                                 )}
                               </td>
-                              <td className="py-3 text-right space-x-2">
+                              <td className="py-3 text-right space-x-2 whitespace-nowrap"
+                                onDoubleClick={(event) => event.stopPropagation()}>
+                                <button type="button" onClick={() => openProduct(p)}
+                                  aria-label={`Edit ${p.title}`} className="underline font-medium">
+                                  Edit
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -863,15 +1016,22 @@ export default function AdminPage() {
                                 >
                                   Stock
                                 </button>
-                                {p.isActive && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteProduct(p)}
-                                    className="underline text-red hover:text-red/80 font-medium"
-                                  >
-                                    Archive
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={changingProduct !== null}
+                                  onClick={() => changeProductStatus(p, p.isActive ? "pause" : "resume")}
+                                  className="underline font-medium disabled:opacity-50"
+                                >
+                                  {p.isActive ? "Pause" : "Resume"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={changingProduct !== null}
+                                  onClick={() => changeProductStatus(p, "delete")}
+                                  className="underline text-red hover:text-red/80 font-medium disabled:opacity-50"
+                                >
+                                  Delete
+                                </button>
                               </td>
                             </tr>
                           );
@@ -885,23 +1045,26 @@ export default function AdminPage() {
             {/* ================= TAB 3: CATEGORIES ================= */}
             {activeTab === "categories" && (
               <div className="grid gap-6">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap gap-3 items-center justify-between">
                   <div>
                     <h2 className="font-serif text-xl font-bold">Categories Management</h2>
                     <p className="text-xs text-light-charcoal">
                       Organize your shoes into searchable collections
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCategoryForm({ id: 0, name: "", description: "", sortOrder: 0 });
-                      setShowAddCategory(true);
-                    }}
-                    className="btn btn-secondary btn-sm"
-                  >
-                    + Add New Category
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <ReportExport report="categories" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryForm({ id: 0, name: "", description: "", sortOrder: 0 });
+                        setShowAddCategory(true);
+                      }}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      + Add New Category
+                    </button>
+                  </div>
                 </div>
 
                 {/* Add / Edit Category Modal Form */}
@@ -1047,6 +1210,7 @@ export default function AdminPage() {
                       <option value="cancelled">Cancelled</option>
                     </select>
                   </div>
+                  <ReportExport key={orderStatusFilter} report="orders" status={orderStatusFilter} />
                 </div>
 
                 <div className="rounded-[var(--radius)] bg-white p-6 border border-stroke shadow-sm overflow-x-auto">
@@ -1067,7 +1231,10 @@ export default function AdminPage() {
                         .filter((o) => orderStatusFilter === "all" || o.status === orderStatusFilter)
                         .map((o) => (
                           <tr key={o.id} className="hover:bg-natural-white-25">
-                            <td className="py-3 font-semibold uppercase">{o.orderNumber}</td>
+                            <td className="py-3 font-semibold">
+                              {o.orderNumber}
+                              <InvoiceButton id={o.id} number={o.orderNumber} />
+                            </td>
                             <td className="py-3">
                               {o.user?.name || o.user?.email || "Guest"}
                             </td>

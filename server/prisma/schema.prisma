@@ -170,6 +170,8 @@ model Review {
   productId Int
   rating    Int // 1-5
   comment   String?
+  adminReply String?
+  repliedAt DateTime?
   createdAt DateTime @default(now())
 
   user    User    @relation(fields: [userId], references: [id])

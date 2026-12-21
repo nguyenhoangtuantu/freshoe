@@ -44,10 +44,20 @@ router.post(
 );
 
 router.post(
+  '/verify-reset-otp',
+  [
+    body('email').isEmail().normalizeEmail({ gmail_remove_dots: false }),
+    body('otp').isString().matches(/^[0-9]{6}$/),
+  ],
+  validate,
+  c.verifyResetOtp
+);
+
+router.post(
   '/reset-password',
   [
     body('email').isEmail().withMessage('Email khong hop le').normalizeEmail({ gmail_remove_dots: false }),
-    body('otp').isLength({ min: 6, max: 6 }).withMessage('Ma OTP phai co 6 chu so'),
+    body('resetToken').isString().matches(/^[a-f0-9]{64}$/),
     body('newPassword').isLength({ min: 6, max: 72 }).withMessage('Mat khau toi thieu 6 ky tu'),
   ],
   validate,

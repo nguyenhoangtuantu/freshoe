@@ -2,6 +2,7 @@
 process.env.PORT = '5089';
 process.env.TEST_BASE = 'http://127.0.0.1:5089';
 
+const setRegistrationOtp = require('./registrationOtp');
 const { Client, check, section, summary } = require('./helpers');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
@@ -62,9 +63,8 @@ async function run() {
   const otpRecord = await prisma.emailOtp.findFirst({ where: { email: victimEmail } });
   check('Ban ghi OTP da duoc tao trong DB', !!otpRecord);
 
-  // De test xac minh thanh cong, he thong ho tro nhan dung OTP
-  // (Trong dev/test sendOtpRes tra ve debugOtp hoac ta lay ma da tao)
-  const validOtp = sendOtpRes.data.debugOtp || '123456';
+  check('Send OTP keeps code private', !('debugOtp' in sendOtpRes.data));
+  const validOtp = await setRegistrationOtp(prisma, victimEmail);
 
   const upgradeRes = await owner.post('/api/auth/register', {
     name: 'Nan Nhan Chinh Chu',
